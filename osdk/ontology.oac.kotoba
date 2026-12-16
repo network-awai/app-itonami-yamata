@@ -1,0 +1,136 @@
+; Pure Kotoba S-form Companion Ontology for network-awai/app-itonami-yamata
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology network.awai.yamatafleetrouter.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:verification-state :hypothesis)
+  (:as-of "2026-12-16")
+  (:authority "network-awai/app-itonami-yamata")
+  (:iri-base "https://itonami.cloud/ns/yamata-fleet-router#")
+  (:imports ["lang/ontology-as-code.kotoba" "west-manifest/docs/process-cycle/ontology/oac/governance-core.kotoba" "itonami/ontology/oac-keisan-shushu.kotoba"])
+
+  (class :yamata-fleet-router/FleetNode
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/nodeId)
+    (:required [:yamata-fleet-router/nodeId :yamata-fleet-router/hardwareClass :yamata-fleet-router/tier :yamata-fleet-router/isOnline :yamata-fleet-router/lastHeartbeat :yamata-fleet-router/reportId])
+    (:invariant "A FleetNode must have a unique nodeId and cannot be registered twice for the same hardware class on the same tier.")
+    (:meaning "governed-artifact"))
+
+  (class :yamata-fleet-router/InferenceLane
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/laneId)
+    (:required [:yamata-fleet-router/laneId :yamata-fleet-router/modelName :yamata-fleet-router/endpointUrl :yamata-fleet-router/isReady :yamata-fleet-router/concurrencyLimit :yamata-fleet-router/nodeId :yamata-fleet-router/routeId])
+    (:invariant "An InferenceLane must be bound to exactly one FleetNode and its endpointUrl must resolve to an OpenAI-compatible path.")
+    (:meaning "governed-artifact"))
+
+  (class :yamata-fleet-router/RouterRequest
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/requestId)
+    (:required [:yamata-fleet-router/requestId :yamata-fleet-router/sourceIp :yamata-fleet-router/payloadSizeBytes :yamata-fleet-router/admittedByKekkai :yamata-fleet-router/receivedAt])
+    (:invariant "A RouterRequest is only admitted by Kekkai when the target DanLanHost is online and the request payload does not exceed configured limits.")
+    (:meaning "gate-policy"))
+
+  (class :yamata-fleet-router/DanLanHost
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/hostId)
+    (:required [:yamata-fleet-router/hostId :yamata-fleet-router/routerPort :yamata-fleet-router/tunnelEnabled :yamata-fleet-router/supervisorPid :yamata-fleet-router/lastDeployedAt :yamata-fleet-router/laneId :yamata-fleet-router/requestId])
+    (:invariant "A TelemetryReport is only accepted when signatureValid is true and the report period does not overlap with a previously accepted report for")
+    (:meaning "integrity-check"))
+
+  (class :yamata-fleet-router/TelemetryReport
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/reportId)
+    (:required [:yamata-fleet-router/reportId :yamata-fleet-router/signatureValid :yamata-fleet-router/tokensUsed :yamata-fleet-router/reportPeriodStart :yamata-fleet-router/reportPeriodEnd])
+    (:invariant "An OrcaGatewayRoute cannot be activated unless its stabilityScore meets the minimum threshold defined in the fleet profile.")
+    (:meaning "verification-gate"))
+
+  (class :yamata-fleet-router/OrcaGatewayRoute
+    (:extends [:kotoba/Resource])
+    (:implements [:gov/DomainGovernedArtifact :gov/DomainGovernedArtifact])
+    (:verification-state :hypothesis)
+    (:primary-key :yamata-fleet-router/routeId)
+    (:required [:yamata-fleet-router/routeId :yamata-fleet-router/mcpToolName :yamata-fleet-router/targetLaneId :yamata-fleet-router/isActive :yamata-fleet-router/stabilityScore])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "A route entry in the Orca gateway that maps MCP calls to fleet inference lanes."))
+
+  (relation :yamata-fleet-router/hostsInferenceLane
+    (:from :yamata-fleet-router/FleetNode)
+    (:to :yamata-fleet-router/InferenceLane)
+    (:foreign-key :yamata-fleet-router/nodeId))
+
+  (relation :yamata-fleet-router/routesToInferenceLane
+    (:from :yamata-fleet-router/OrcaGatewayRoute)
+    (:to :yamata-fleet-router/InferenceLane)
+    (:foreign-key :yamata-fleet-router/routeId))
+
+  (relation :yamata-fleet-router/reportsFromNode
+    (:from :yamata-fleet-router/TelemetryReport)
+    (:to :yamata-fleet-router/FleetNode)
+    (:foreign-key :yamata-fleet-router/reportId))
+
+  (relation :yamata-fleet-router/servesOnHost
+    (:from :yamata-fleet-router/InferenceLane)
+    (:to :yamata-fleet-router/DanLanHost)
+    (:foreign-key :yamata-fleet-router/laneId))
+
+  (relation :yamata-fleet-router/admittedByKekkai
+    (:from :yamata-fleet-router/RouterRequest)
+    (:to :yamata-fleet-router/DanLanHost)
+    (:foreign-key :yamata-fleet-router/requestId))
+
+  (cross-relation :yamata-fleet-router/yamataFleetRouterToRepositoryAnchor
+    (:from :yamata-fleet-router/FleetNode)
+    (:target-ontology "west-manifest.governance-core")
+    (:to :gov/RepositoryAnchor)
+    (:foreign-key :yamata-fleet-router/repositoryAnchorId))
+
+  (cross-relation :yamata-fleet-router/yamataFleetRouterToCanonicalParent
+    (:from :yamata-fleet-router/FleetNode)
+    (:target-ontology "itonami.oac.keisan.shushu")
+    (:to :oac/SekaiShushuDomain)
+    (:foreign-key :yamata-fleet-router/canonicalTargetId))
+
+  (action :yamata-fleet-router/register-fleet-node
+    (:target :yamata-fleet-router/FleetNode)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Registers a new fleet node with its hardware class, tier, and initial online status."))
+
+  (action :yamata-fleet-router/provision-inference-lane
+    (:target :yamata-fleet-router/InferenceLane)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Creates a new inference lane on a fleet node with model, endpoint, and concurrency settings."))
+
+  (action :yamata-fleet-router/sync-telemetry-report
+    (:target :yamata-fleet-router/TelemetryReport)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Ingests a signed node usage report and validates its signature before recording."))
+
+  (action :yamata-fleet-router/activate-orca-route
+    (:target :yamata-fleet-router/OrcaGatewayRoute)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Enables or disables an Orca gateway route and re-runs stability verification."))
+
+  (action :yamata-fleet-router/deploy-dan-lan-config
+    (:target :yamata-fleet-router/DanLanHost)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Applies a verified deployment manifest to the dan-lan host, updating tunnel and supervisor state."))
+
+)
