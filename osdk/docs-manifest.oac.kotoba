@@ -1,0 +1,30 @@
+; Markdown Documentation OaC Manifest for network-awai/app-itonami-yamata
+; Metadata + SHA-256 index only (full-text-held: false, ADR-0093 safe).
+
+(ontology network.awai.yamatafleetrouter.docs
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:authority "network-awai/app-itonami-yamata")
+  (:imports ["lang/ontology-as-code.kotoba" "west-manifest/docs/process-cycle/ontology/oac/governance-core.kotoba"])
+  (:md-count 3)
+  (:full-text-held false)
+
+  (instance :gov/DocumentationArtifact :md/doc-1
+    (:md/path "README.md")
+    (:md/role :readme)
+    (:md/bytes 6424)
+    (:md/sha256 "93a3074109d76cad28d271766b08e5bc6b5ead26ce3ee136cd2fb9501f89c3ce"))
+
+  (instance :gov/DocumentationArtifact :md/doc-2
+    (:md/path "SECURITY.md")
+    (:md/role :doc)
+    (:md/bytes 635)
+    (:md/sha256 "3691ccdd6a95883935fd0359dec51fc4bf938078619f8f94f3082260c7a77519"))
+
+  (instance :gov/DocumentationArtifact :md/doc-3
+    (:md/path "orca-gateway/README.md")
+    (:md/role :readme)
+    (:md/bytes 3526)
+    (:md/sha256 "03bac8fd48e2b0df82f49ed933800b9b50114f0c5663f754dc1288925103d3d6"))
+
+)

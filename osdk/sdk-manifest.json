@@ -1,0 +1,94 @@
+{
+  "ontologyRid": "ri.ontology.main.ontology.network-awai-app-itonami-yamata-v1",
+  "ontologyApiName": "networkAwaiAppItonamiYamata",
+  "ontologySha256": "f862904b2c144327fcd6a1f08be4fe81623cbaf348253167911e4cb1599e4684",
+  "ontologyMetadataSha256": "738cfc0d5cd7f5d0cce632c0e6aba389ea0dd0754a631d40e029c76928b5a393",
+  "sdkTreeSha256": "d7776b5d7fa499d47ec44ba1a25643b85981a1081f49f7ad299207603ef6b870",
+  "fileCount": 21,
+  "files": [
+    {
+      "path": "sdk/OntologyMetadata.ts",
+      "sha256": "8d2506684c1a2d2e44469eca3835e7f74c312a975f4115c6ea5bcb4adda034fb"
+    },
+    {
+      "path": "sdk/index.ts",
+      "sha256": "a109174898d0fc265a210cd548104eaf1787dccd39debce1c7a431975255bdb1"
+    },
+    {
+      "path": "sdk/ontology/actions.ts",
+      "sha256": "d68a806de2e92a63cc7163543ae8c57b89a3f0e40e27bfda55ff5661e2432cbd"
+    },
+    {
+      "path": "sdk/ontology/actions/activateOrcaRoute.ts",
+      "sha256": "160686331ee4d018e9d5966fb9e04ab99a8b2af0b45976f1326e376d4c75cef1"
+    },
+    {
+      "path": "sdk/ontology/actions/deployDanLanConfig.ts",
+      "sha256": "fd562af1035a826300aeeeca20c1235d83a3f2f3489f5d8afa2136bca049d691"
+    },
+    {
+      "path": "sdk/ontology/actions/provisionInferenceLane.ts",
+      "sha256": "034a66cf5c5a937f9fd9d2b82185f6178f96c6121868f3ef4e5d9e1f703acfac"
+    },
+    {
+      "path": "sdk/ontology/actions/registerFleetNode.ts",
+      "sha256": "0cb13216010246c2979b2defdcac01690afeedd0b7c6a1f8edf16837cc7cd933"
+    },
+    {
+      "path": "sdk/ontology/actions/syncTelemetryReport.ts",
+      "sha256": "74a0eb89c84a85c5d8bcc2787878f714ab9b7544c1190c504ea7475d40336f19"
+    },
+    {
+      "path": "sdk/ontology/agents.ts",
+      "sha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"
+    },
+    {
+      "path": "sdk/ontology/interfaces.ts",
+      "sha256": "880015bae18831f601d8d4b2bac91a534e2cc2b1b79c6e75658dbf90cf86e3b5"
+    },
+    {
+      "path": "sdk/ontology/interfaces/DomainGovernedArtifact.ts",
+      "sha256": "ac53fde8353c9801d02af7d3d3bfeb11ad11ae20d715e847a3bde7fb8a24ea8b"
+    },
+    {
+      "path": "sdk/ontology/objects.ts",
+      "sha256": "2f84d5bf38eb47783f02feab6393c62610a9098dbc696942fda75754e40e8b58"
+    },
+    {
+      "path": "sdk/ontology/objects/DanLanHost.ts",
+      "sha256": "f0815ee4c0f78676fba76ddf3a7367341542e02a5e8d84c64dbac3325f9f0ce4"
+    },
+    {
+      "path": "sdk/ontology/objects/FleetNode.ts",
+      "sha256": "9ada3c3e7297c79ea1c27c9952051a466079b35b378c6e81f6039e4128e77d5c"
+    },
+    {
+      "path": "sdk/ontology/objects/InferenceLane.ts",
+      "sha256": "635707c3dc43622eb60d5cc1d19a720dab0fcafb1fbedb0b3662d7c85f032c0e"
+    },
+    {
+      "path": "sdk/ontology/objects/OrcaGatewayRoute.ts",
+      "sha256": "02f2fd0de7e0e91b154824065a9352fb1c1d34a6d73a3ef1ca13f88d02f4d1e2"
+    },
+    {
+      "path": "sdk/ontology/objects/RepositoryAnchor.ts",
+      "sha256": "707254f33736b2b785294c1737efea091b24504603c78af30c9e1c6dec21dbee"
+    },
+    {
+      "path": "sdk/ontology/objects/RouterRequest.ts",
+      "sha256": "ac555ab9e94b47f8dcbe423959ada00d770cba8bd461589b82a5c7afa4d9f64f"
+    },
+    {
+      "path": "sdk/ontology/objects/SekaiShushuDomain.ts",
+      "sha256": "ed0a0d131c48cdd7ca4703f927084341d435dafd05ef00c569d1ed40b43ca302"
+    },
+    {
+      "path": "sdk/ontology/objects/TelemetryReport.ts",
+      "sha256": "d413a4d161121d3d2e098a6ab343487b7c2a1741fad405c9b248c60f8712b752"
+    },
+    {
+      "path": "sdk/ontology/queries.ts",
+      "sha256": "8e609bb71c20b858c77f0e9f90bb1319db8477b13f9f965f1a1e18524bf50881"
+    }
+  ]
+}
