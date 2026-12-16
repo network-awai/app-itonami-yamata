@@ -41,7 +41,7 @@ export const PORT = 18236;
 export const LEGACY_PLIST_SHA256 = "6d343b3dab06357fa3dbcd967f5babef6062a50523370c916fd189e638b19b8a";
 
 /** Files the gateway deploys, by name; all go to ~/.orca/tools/murakumo-qwen4-mcp/. */
-export const gatewayFiles: readonly string[] = ["http-mcp.mts", "names.mts", "server.mts", "call.mts", "verify-stability.mts"];
+export const gatewayFiles: readonly string[] = ["http-mcp.mts", "names.mts", "server.mts", "call.mts", "fleet-expect.mts", "verify-stability.mts"];
 
 /** The files launchd runs; a change here needs a restart. */
 export const runningFiles: ReadonlySet<string> = new Set(["http-mcp.mts", "names.mts", PLIST_TEMPLATE]);

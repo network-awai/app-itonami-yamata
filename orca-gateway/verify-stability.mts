@@ -1,9 +1,14 @@
 #!/usr/bin/env -S /opt/homebrew/opt/node@24/bin/node
 /**
  * End-to-end stability & concurrency verification suite for the Murakumo Qwen4-35B-A3B
- * Orca Itonami Bots inference stack (127.0.0.1:18236 v2.0 + dan-lan + 3x Mac mini Splash 1.7.7).
+ * Orca Itonami Bots inference stack (127.0.0.1:18236 + dan-lan router + its qwen4 fleet).
+ *
+ * Read-only on the fleet: it sends inference requests but never restarts anything.
+ * The expected nodes come from the router's fleet config (YAMATA_VERIFY_FLEET_CONFIG,
+ * host-local) or the router's /health; see fleet-expect.mts for the minimum-ready rule.
  */
 import assert from "node:assert/strict";
+import { describeReadiness, evaluateFromEnv, type RouterHealthPeers } from "./fleet-expect.mts";
 import { GATEWAY_ENV, readEnv } from "./names.mts";
 
 const BASE = (readEnv(process.env, GATEWAY_ENV.mcpHttpBase) || "http://127.0.0.1:18236").replace(/\/+$/, "");
@@ -41,7 +46,7 @@ async function main() {
   });
   assert.equal(analyticsRes.status, 204);
 
-  // 3. MCP initialize + murakumo_qwen4_health verifies all 3 Mac minis ready
+  // 3. murakumo_qwen4_health: enough of the router's expected qwen4 nodes are ready
   const healthRpc = await fetch(`${BASE}/mcp`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -56,16 +61,14 @@ async function main() {
   assert.equal(healthRpc.status, 200);
   const healthRpcJson = (await healthRpc.json()) as { result: { content: Array<{ text: string }> } };
   const healthPayload = JSON.parse(healthRpcJson.result.content[0].text) as {
-    closed_router: { peers: Record<string, { lanes: Record<string, { ready: boolean }> }> };
+    closed_router: RouterHealthPeers & { error?: string };
     public_murakumo_cloud?: { status?: number };
   };
-  const readyNodes = Object.entries(healthPayload.closed_router.peers)
-    .filter(([, p]) => p.lanes?.["qwen4-35b-a3b"]?.ready)
-    .map(([n]) => n)
-    .sort();
-  assert.deepEqual(readyNodes, ["benjamin", "issachar", "levi"], "all 3 Mac minis must report qwen4-35b-a3b ready");
+  assert.ok(healthPayload.closed_router?.peers, `closed router /health must list peers (${healthPayload.closed_router?.error ?? "no peers"})`);
+  const fleet = evaluateFromEnv(process.env, healthPayload.closed_router, "qwen4-35b-a3b");
+  assert.ok(fleet.ok, describeReadiness(fleet));
 
-  // 4. 6-way concurrent burst (2x pool size) across chat JSON, chat SSE tools, responses SSE, MCP
+  // 4. 6-way concurrent burst across chat JSON, chat SSE tools, responses SSE, MCP
   const burst = await Promise.all([
     fetch(`${BASE}/v1/chat/completions`, {
       method: "POST",
@@ -197,7 +200,7 @@ async function main() {
       {
         ok: true,
         elapsed_ms: Math.round(performance.now() - tStart),
-        ready_nodes: readyNodes,
+        fleet: { ...fleet, summary: describeReadiness(fleet) },
         public_ready_status: healthPayload.public_murakumo_cloud?.status ?? null,
         burst_nodes: burst.map((b) => `${b.kind}:${b.node}`),
         sticky_nodes: stickyNodes,

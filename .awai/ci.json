@@ -25,6 +25,10 @@
         {
           "id": "orca-gateway",
           "run": "node --test orca-gateway/gateway.test.mts"
+        },
+        {
+          "id": "fleet-expect",
+          "run": "node --test orca-gateway/fleet-expect.test.mts"
         }
       ]
     }
