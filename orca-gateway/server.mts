@@ -1,7 +1,7 @@
 #!/usr/bin/env -S /opt/homebrew/opt/node@24/bin/node
 /**
  * murakumo-qwen4-mcp (zero-dependency Node 24 MCP stdio server)
- * Lets 21mbp Orca bots (Codex / Claude) invoke Qwen4-35B-A3B (3x Mac mini Splash 1.7.7 + DFlash2)
+ * Lets 21mbp Orca bots (Codex / Claude) invoke Qwen4-35B-A3B (the Mac mini M4 fleet behind the dan-lan router, Splash 1.7.7 + DFlash2)
  * via murakumo.cloud (https://api.murakumo.cloud/v1 or https://murakumo.cloud/api/v1),
  * with optional closed-router fallback via dan-lan SSH (never reading or storing secrets on 21mbp).
  */
@@ -30,7 +30,7 @@ const TOOLS = [
   {
     name: "murakumo_qwen4_chat",
     description:
-      "Call Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on 3x Mac mini M4 16GB) via murakumo.cloud OpenAI-compatible Chat Completions API. Supports coding, long context (16K), reasoning_effort, and OpenAI tool calling.",
+      "Call Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on the Mac mini M4 16GB fleet behind the dan-lan router) via murakumo.cloud OpenAI-compatible Chat Completions API. Supports coding, long context (16K), reasoning_effort, and OpenAI tool calling.",
     inputSchema: {
       type: "object",
       properties: {
@@ -67,7 +67,7 @@ const TOOLS = [
   {
     name: "murakumo_qwen4_health",
     description:
-      "Check readiness and capacity of the Qwen4-35B-A3B 3-node Splash 1.7.7 + DFlash2 pool via murakumo.cloud /ready and optionally closed router /health.",
+      "Check readiness and capacity of the Qwen4-35B-A3B Splash 1.7.7 + DFlash2 fleet via murakumo.cloud /ready and optionally closed router /health.",
     inputSchema: {
       type: "object",
       properties: {

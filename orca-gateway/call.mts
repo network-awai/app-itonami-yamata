@@ -1,7 +1,7 @@
 #!/usr/bin/env -S /opt/homebrew/opt/node@24/bin/node
 /**
  * murakumo-qwen4 CLI client v2.0 (zero-dependency Node 24 .mts)
- * Invokes Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on 3x Mac mini M4 16GB: benjamin/levi/issachar, 64K context)
+ * Invokes Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on the Mac mini M4 16GB fleet behind the dan-lan router, 64K context)
  * via the shared local FIFO-queued gateway (127.0.0.1:18236), with automatic failover to
  * murakumo.cloud (https://api.murakumo.cloud/v1) or direct dan-lan closed router.
  * Never stores or prints credentials on 21mbp.

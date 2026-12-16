@@ -12,7 +12,7 @@
  *   - Single persistent auto-reconnecting SSH port-forward (127.0.0.1:18237 -> dan-lan:127.0.0.1:18230)
  *     eliminating 1.1s cold-SSH + python3 fork overhead per request and SSH MaxStartups drops.
  *   - Router bearer token kept strictly in process RAM (never written to disk or printed).
- *   - Bounded FIFO concurrency semaphore (default 3 slots matching 3 Mac minis) + bounded admission
+ *   - Bounded FIFO concurrency semaphore (default 3 slots; the LaunchAgent sets YAMATA_MAX_CONCURRENT to the fleet's qwen4 lane count) + bounded admission
  *     wait & jittered retry on 503 no_ready_capacity / transient tunnel reconnects.
  *   - True HTTP status / header propagation and client-disconnect AbortController propagation so
  *     dan-lan immediately frees Mac mini slots when a bot aborts.
@@ -425,7 +425,7 @@ async function fetchDanJson(path: string, signal: AbortSignal): Promise<unknown>
 
 /**
  * Call dan-lan closed router over persistent local tunnel with bounded admission
- * concurrency (3 Mac mini slots) and clean retry on 503 no_ready_capacity or
+ * concurrency (one slot per qwen4 lane, YAMATA_MAX_CONCURRENT) and clean retry on 503 no_ready_capacity or
  * transient tunnel reconnect before headers are sent.
  */
 async function callDanRouterWithAdmission(
@@ -549,7 +549,7 @@ const TOOLS = [
   {
     name: "murakumo_qwen4_chat",
     description:
-      "Call Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on 3x Mac mini M4 16GB, 64K context) via the shared FIFO-queued Murakumo gateway (local dan-lan primary with murakumo.cloud failover). Supports coding, long context (64K), reasoning_effort, and OpenAI tool calling.",
+      "Call Qwen4-35B-A3B (Splash 1.7.7 + DFlash2 on the Mac mini M4 16GB fleet behind the dan-lan router, 64K context) via the shared FIFO-queued Murakumo gateway (local dan-lan primary with murakumo.cloud failover). Supports coding, long context (64K), reasoning_effort, and OpenAI tool calling.",
     inputSchema: {
       type: "object",
       properties: {
@@ -586,7 +586,7 @@ const TOOLS = [
   {
     name: "murakumo_qwen4_health",
     description:
-      "Check readiness, capacity, and gateway queue/tunnel telemetry of the Qwen4-35B-A3B 3-node Splash 1.7.7 + DFlash2 pool.",
+      "Check readiness, capacity, and gateway queue/tunnel telemetry of the Qwen4-35B-A3B Splash 1.7.7 + DFlash2 fleet.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1138,7 +1138,7 @@ const server = createServer(async (req, res) => {
           {
             "slug": DEFAULT_MODEL,
             "display_name": "Murakumo Qwen4-35B-A3B",
-            "description": "Local Murakumo pool (3x Mac mini, Splash + DFlash2), 64K context.",
+            "description": "Local Murakumo pool (Mac mini fleet behind the dan-lan router, Splash + DFlash2), 64K context.",
             "default_reasoning_level": null,
             "supported_reasoning_levels": [],
             "shell_type": "shell_command",

@@ -15,10 +15,12 @@ This directory is the source of truth. The deployed copy in
 | `names.mts` | Gateway wire names, old/new, for the dual-name window (see the top README) |
 | `server.mts` | stdio MCP variant |
 | `call.mts` | CLI client |
-| `verify-stability.mts` | Live stability check against a running gateway |
+| `verify-stability.mts` | Live stability check against a running gateway (read-only on the fleet) |
+| `fleet-expect.mts` | Which qwen4 nodes verify-stability expects, and the minimum that must be ready |
 | `network.awai.yamata.orca-gateway.plist.template` | LaunchAgent; `__HOME__` is filled in on install |
 | `install.mts` | `verify` (read-only sha256), `install [--restart]` with a rollback copy, `switch-label`, `legacy` |
 | `gateway.test.mts` | Secret/port checks and a process test against a stub upstream (no egress) |
+| `fleet-expect.test.mts` | Readiness rule on 3- and 8-node fleets |
 
 ```
 node orca-gateway/install.mts verify
@@ -28,6 +30,22 @@ pnpm run test:orca-gateway
 
 `install` saves each replaced file to `rollback/<name>.<sha8>` first. To roll
 back, copy that file back and run `launchctl kickstart -k gui/$(id -u)/network.awai.yamata.orca-gateway`.
+
+### verify-stability: expected nodes
+
+`verify-stability.mts` does not hard-code the fleet. It expects every node the
+router is configured with that serves `qwen4-35b-a3b`: from the router fleet
+config named by `YAMATA_VERIFY_FLEET_CONFIG` (a host-local file, same schema as
+`deploy/dan-lan/fleet-dan-lan.json`), otherwise from the router's own `/health`,
+which lists every configured peer, ready or not. Up to 2 expected nodes may be
+deliberately idle (headroom), so by default it needs `expected - 2` ready (at
+least 1). `YAMATA_VERIFY_MIN_READY` sets the minimum (set it to the node count to
+require every node), `YAMATA_VERIFY_IDLE_ALLOWANCE` changes the headroom.
+
+```
+node orca-gateway/verify-stability.mts
+YAMATA_VERIFY_MIN_READY=8 node orca-gateway/verify-stability.mts
+```
 
 No secrets are in these files (ADR-0093). The router token is read over ssh into
 process RAM at runtime. `MURAKUMO_API_KEY`, if set, comes from the environment.
