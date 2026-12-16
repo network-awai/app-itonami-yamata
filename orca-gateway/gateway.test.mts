@@ -80,12 +80,15 @@ describe("orca local gateway process (stub upstream, no egress)", () => {
     gateway = spawn(process.execPath, [join(here, "http-mcp.mts")], {
       env: {
         PATH: process.env.PATH ?? "",
-        MURAKUMO_MCP_HOST: "127.0.0.1",
-        MURAKUMO_MCP_PORT: String(port),
-        MURAKUMO_QWEN4_BASE_URL: `${up}/v1`,
-        MURAKUMO_QWEN4_READY_URL: `${up}/ready`,
-        MURAKUMO_QWEN4_CLOSED_FALLBACK: "0",
-        MURAKUMO_QWEN4_PREFER_LOCAL: "0",
+        YAMATA_MCP_HOST: "127.0.0.1",
+        YAMATA_MCP_PORT: String(port),
+        // Dual-name window: the yamata name wins over the old one ...
+        MURAKUMO_MCP_PORT: "1",
+        YAMATA_QWEN4_BASE_URL: `${up}/v1`,
+        YAMATA_QWEN4_READY_URL: `${up}/ready`,
+        YAMATA_QWEN4_CLOSED_FALLBACK: "0",
+        YAMATA_QWEN4_PREFER_LOCAL: "0",
+        // ... and an old name alone still works, and is counted.
         MURAKUMO_DAN_SSH_HOST: "invalid.invalid",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -133,7 +136,24 @@ describe("orca local gateway process (stub upstream, no egress)", () => {
       body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "hi" }], max_tokens: 4 }),
     });
     assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-yamata-route"), "murakumo.cloud");
+    assert.equal(r.headers.get("x-murakumo-route"), "murakumo.cloud");
     const j = (await r.json()) as { choices: { message: { content: string } }[] };
     assert.equal(j.choices[0].message.content, "stub-ok");
+  });
+
+  it("accepts both route-prefer names and counts the old ones in /health", async () => {
+    for (const header of ["x-yamata-route-prefer", "x-murakumo-route-prefer"]) {
+      const r = await fetch(`${base}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", [header]: "public" },
+        body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "hi" }], max_tokens: 4 }),
+      });
+      assert.equal(r.status, 200, header);
+      assert.equal(r.headers.get("x-yamata-route"), "murakumo.cloud", header);
+      await r.body?.cancel();
+    }
+    const h = (await (await fetch(`${base}/health`)).json()) as { legacy_names: Record<string, number> };
+    assert.deepEqual(h.legacy_names, { MURAKUMO_DAN_SSH_HOST: 1, "x-murakumo-route-prefer": 1 });
   });
 });

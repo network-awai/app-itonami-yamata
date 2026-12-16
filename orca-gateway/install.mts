@@ -1,33 +1,50 @@
 /**
  * Orca local gateway (murakumo-qwen4-mcp, 127.0.0.1:18236) on 21mbp: deploy from git, check by sha256.
  *
- *   node packages/api/tools/orca-local-gateway/install.mts verify            # read-only
- *   node packages/api/tools/orca-local-gateway/install.mts install [--restart]
+ *   node orca-gateway/install.mts verify            # read-only
+ *   node orca-gateway/install.mts install [--restart]
+ *   node orca-gateway/install.mts switch-label      # load network.awai.yamata.orca-gateway in place of the old label
+ *   node orca-gateway/install.mts legacy            # old gateway names seen in the gateway log (read-only)
+ *
+ * switch-label unloads cloud.murakumo.qwen4-mcp-http and loads the yamata label
+ * (both bind :18236, so they cannot run side by side), waits for /health, and on
+ * failure loads the old label again. The old plist stays as rollback.
  *
  * install copies every repo file whose bytes differ, after saving the deployed
  * copy to <deploy dir>/rollback/<name>.<sha8>. It restarts the LaunchAgent only
  * with --restart and only when a file the running process loads changed.
  * Rollback: copy rollback/<name>.<sha8> back and kickstart the agent.
  * No secrets live in these files (ADR-0093): the router token is read into RAM
- * over ssh at runtime and MURAKUMO_API_KEY, if set, comes from the environment.
+ * over ssh at runtime and MURAKUMO_API_KEY (the api.murakumo.cloud key), if set,
+ * comes from the environment.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { summarizeLegacyLog } from "../names.mts";
+import { LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL, WINDOW_OPENED } from "./names.mts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-export const LABEL = "cloud.murakumo.qwen4-mcp-http";
-export const PLIST_TEMPLATE = "cloud.murakumo.qwen4-mcp-http.plist.template";
+export const LABEL = LAUNCH_AGENT_LABEL;
+export const PLIST_TEMPLATE = `${LABEL}.plist.template`;
+export const PORT = 18236;
+
+/**
+ * Rollback copy kept during the dual-name window: the plist under the old label as
+ * last installed from cloud-murakumo#375 / yamata#1 (same program, MURAKUMO_* env,
+ * which the gateway still reads). Its bytes are no longer in git; verify checks them.
+ */
+export const LEGACY_PLIST_SHA256 = "6d343b3dab06357fa3dbcd967f5babef6062a50523370c916fd189e638b19b8a";
 
 /** Files the gateway deploys, by name; all go to ~/.orca/tools/murakumo-qwen4-mcp/. */
-export const gatewayFiles: readonly string[] = ["http-mcp.mts", "server.mts", "call.mts", "verify-stability.mts"];
+export const gatewayFiles: readonly string[] = ["http-mcp.mts", "names.mts", "server.mts", "call.mts", "verify-stability.mts"];
 
-/** The file launchd runs; a change here needs a restart. */
-export const runningFiles: ReadonlySet<string> = new Set(["http-mcp.mts", PLIST_TEMPLATE]);
+/** The files launchd runs; a change here needs a restart. */
+export const runningFiles: ReadonlySet<string> = new Set(["http-mcp.mts", "names.mts", PLIST_TEMPLATE]);
 
 export function sha256(bytes: Buffer | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -68,7 +85,10 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       if (got !== want) bad += 1;
       console.log(`${got === want ? "match   " : "MISMATCH"} ${want} ${t.name}${got === want ? "" : ` deployed=${got}`}`);
     }
-    process.exit(bad ? 1 : 0);
+    const legacy = deployedSha(join(home, "Library", "LaunchAgents", `${LEGACY_LAUNCH_AGENT_LABEL}.plist`));
+    const legacyOk = legacy === LEGACY_PLIST_SHA256;
+    console.log(`${legacyOk ? "rollback" : "MISMATCH"} ${LEGACY_PLIST_SHA256} ${LEGACY_LAUNCH_AGENT_LABEL}.plist (not loaded)${legacyOk ? "" : ` deployed=${legacy}`}`);
+    process.exit(bad || !legacyOk ? 1 : 0);
   } else if (cmd === "install") {
     let needsRestart = false;
     for (const t of list) {
@@ -96,8 +116,57 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     } else if (needsRestart) {
       console.log(`restart needed: launchctl kickstart -k gui/$(id -u)/${LABEL}`);
     }
+  } else if (cmd === "switch-label") {
+    const domain = `gui/${process.getuid?.() ?? 0}`;
+    const plistDir = join(home, "Library", "LaunchAgents");
+    const loaded = (label: string): boolean => {
+      try {
+        execFileSync("launchctl", ["print", `${domain}/${label}`], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const healthy = async (seconds: number): Promise<boolean> => {
+      for (let i = 0; i < seconds; i++) {
+        try {
+          if ((await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1000) })).ok) return true;
+        } catch {
+          /* not up yet */
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      return false;
+    };
+    if (loaded(LABEL)) {
+      console.log(`already loaded ${LABEL}; nothing to switch`);
+      process.exit(0);
+    }
+    const t0 = Date.now();
+    if (loaded(LEGACY_LAUNCH_AGENT_LABEL)) execFileSync("launchctl", ["bootout", `${domain}/${LEGACY_LAUNCH_AGENT_LABEL}`]);
+    execFileSync("launchctl", ["bootstrap", domain, join(plistDir, `${LABEL}.plist`)]);
+    if (await healthy(30)) {
+      console.log(`switched to ${LABEL}: /health ok after ${Date.now() - t0} ms; rollback plist kept at ${join(plistDir, `${LEGACY_LAUNCH_AGENT_LABEL}.plist`)}`);
+      process.exit(0);
+    }
+    console.error(`${LABEL} /health failed; rolling back`);
+    try {
+      execFileSync("launchctl", ["bootout", `${domain}/${LABEL}`]);
+    } catch {
+      /* already gone */
+    }
+    execFileSync("launchctl", ["bootstrap", domain, join(plistDir, `${LEGACY_LAUNCH_AGENT_LABEL}.plist`)]);
+    console.error(`rolled back to ${LEGACY_LAUNCH_AGENT_LABEL}: healthy=${await healthy(30)}`);
+    process.exit(1);
+  } else if (cmd === "legacy") {
+    const log = join(home, ".orca", "tools", "murakumo-qwen4-mcp", "logs", "stdout.log");
+    const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+    // A log newer than the window (rotated or removed) only covers time since it began.
+    const born = existsSync(log) ? statSync(log).birthtime.toISOString() : new Date().toISOString();
+    const summary = summarizeLegacyLog(text, born > WINDOW_OPENED ? born : WINDOW_OPENED);
+    console.log(JSON.stringify({ log: "logs/stdout.log", windowOpened: WINDOW_OPENED, ...summary }, null, 2));
   } else {
-    console.error("usage: install.mts verify | install [--restart]");
+    console.error("usage: install.mts verify | install [--restart] | switch-label | legacy");
     process.exit(2);
   }
 }

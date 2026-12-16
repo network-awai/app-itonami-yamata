@@ -8,13 +8,14 @@
  */
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { GATEWAY_ENV, GATEWAY_REQUEST_HEADERS, GATEWAY_RESPONSE_HEADERS, readEnv, readResponseHeader } from "./names.mts";
 
-const LOCAL_GATEWAY_URL = (process.env.MURAKUMO_MCP_HTTP_BASE || "http://127.0.0.1:18236").replace(/\/+$/, "");
-const PUBLIC_BASE_URL = (process.env.MURAKUMO_QWEN4_BASE_URL || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
+const LOCAL_GATEWAY_URL = (readEnv(process.env, GATEWAY_ENV.mcpHttpBase) || "http://127.0.0.1:18236").replace(/\/+$/, "");
+const PUBLIC_BASE_URL = (readEnv(process.env, GATEWAY_ENV.qwen4BaseUrl) || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
 const PUBLIC_READY_URL =
-  process.env.MURAKUMO_QWEN4_READY_URL || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b";
-const DEFAULT_MODEL = process.env.MURAKUMO_QWEN4_MODEL || "qwen4-35b-a3b";
-const DAN_SSH_HOST = process.env.MURAKUMO_DAN_SSH_HOST || "dan-lan";
+  readEnv(process.env, GATEWAY_ENV.qwen4ReadyUrl) || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b";
+const DEFAULT_MODEL = readEnv(process.env, GATEWAY_ENV.qwen4Model) || "qwen4-35b-a3b";
+const DAN_SSH_HOST = readEnv(process.env, GATEWAY_ENV.danSshHost) || "dan-lan";
 const DAN_CLIENT_PY = "/Users/node/Library/Application Support/MurakumoInference/router/orca-client.py";
 
 function callClosedRouterDirect(cmd: "health" | "chat", payload?: string): Promise<unknown> {
@@ -238,7 +239,7 @@ async function main() {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          ...(closedOnly ? { "x-murakumo-route-prefer": "local" } : {}),
+          ...(closedOnly ? { [GATEWAY_REQUEST_HEADERS.routePrefer[0]]: "local" } : {}),
         },
         body: bodyStr,
         signal: AbortSignal.timeout(360_000),
@@ -247,7 +248,7 @@ async function main() {
       if (res.ok) {
         const data = (await res.json()) as Record<string, unknown>;
         printChatResult(data, rawOut, {
-          route: res.headers.get("x-murakumo-route") || "local-gateway",
+          route: readResponseHeader(res.headers, GATEWAY_RESPONSE_HEADERS.route) || "local-gateway",
           endpoint: `${LOCAL_GATEWAY_URL}/v1/chat/completions`,
           node: res.headers.get("x-murakumo-node"),
           elapsed_ms: elapsedMs,

@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseTunnels } from "./dan-fleet-supervisor.mts";
-import { deadFiles, deployedFiles, hostLocalFiles, hostSecretFiles, repoSha256 } from "./deployed.mts";
+import { deadFiles, deployedFiles, hostLocalFiles, hostSecretFiles, LAUNCH_AGENT, legacyLaunchAgent, repoSha256 } from "./deployed.mts";
+import { LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL } from "./names.mts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = here;
@@ -15,7 +16,7 @@ const config = JSON.parse(configText) as {
   peers: { node: string; baseUrl: string; transport: string }[];
 };
 const tunnelsExample = readFileSync(join(here, "deploy", "dan-lan", "tunnels-dan-lan.example.json"), "utf8");
-const plist = readFileSync(join(here, "deploy", "dan-lan", "cloud.murakumo.inference.router.plist"), "utf8");
+const plist = readFileSync(join(here, "deploy", "dan-lan", "network.awai.yamata.router.plist"), "utf8");
 
 // Literal secrets would look like these; paths to secret files are fine.
 const SECRET_PATTERNS = [
@@ -44,6 +45,13 @@ describe("dan-lan fleet supervisor", () => {
   it("starts the committed router-service", () => {
     assert.match(supervisor, /from "\.\/router-service\.mts"/);
     assert.match(plist, /dan-fleet-supervisor\.mts<\/string>/);
+  });
+
+  it("runs under the yamata LaunchAgent label, with the old one kept as rollback", () => {
+    assert.match(plist, new RegExp(`<key>Label</key>\\s*<string>${LAUNCH_AGENT_LABEL.replaceAll(".", "\\.")}</string>`));
+    assert.ok(LAUNCH_AGENT.endsWith(`/${LAUNCH_AGENT_LABEL}.plist`));
+    assert.ok(legacyLaunchAgent.hostPath.endsWith(`/${LEGACY_LAUNCH_AGENT_LABEL}.plist`));
+    assert.match(legacyLaunchAgent.sha256, /^[0-9a-f]{64}$/);
   });
 
   it("forwards one tunnel per non-local peer, on the peer's port", () => {

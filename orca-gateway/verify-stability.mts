@@ -4,8 +4,9 @@
  * Orca Itonami Bots inference stack (127.0.0.1:18236 v2.0 + dan-lan + 3x Mac mini Splash 1.7.7).
  */
 import assert from "node:assert/strict";
+import { GATEWAY_ENV, readEnv } from "./names.mts";
 
-const BASE = (process.env.MURAKUMO_MCP_HTTP_BASE || "http://127.0.0.1:18236").replace(/\/+$/, "");
+const BASE = (readEnv(process.env, GATEWAY_ENV.mcpHttpBase) || "http://127.0.0.1:18236").replace(/\/+$/, "");
 
 async function main() {
   const tStart = performance.now();

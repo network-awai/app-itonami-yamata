@@ -3,13 +3,15 @@
  * Heterogeneous fleet router service CLI for yamata (network-awai/app-itonami-yamata).
  *
  * Loads peer topology from a JSON config file (--config or MURAKUMO_FLEET_CONFIG)
- * and authentication material from a token file (--token-file / MURAKUMO_ROUTER_TOKEN_FILE)
- * or environment variable (MURAKUMO_ROUTER_TOKEN / MURAKUMO_ROUTER_TOKEN_SHA256).
+ * and authentication material from a token file (--token-file / YAMATA_ROUTER_TOKEN_FILE)
+ * or environment variable (YAMATA_ROUTER_TOKEN / YAMATA_ROUTER_TOKEN_SHA256).
+ * The old MURAKUMO_ROUTER_* names still work during the dual-name window (names.mts).
  * Never stores or prints secrets (ADR-0093).
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readEnv, ROUTER_ENV } from "./names.mts";
 import {
   PINNED_KEKKAI_AUTHORITY_SPKI,
   parseKekkaiGateContent,
@@ -40,10 +42,10 @@ export function parseServiceArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): ServiceCliOptions {
   let configPath = env.MURAKUMO_FLEET_CONFIG ?? "";
-  let host: string | undefined = env.MURAKUMO_ROUTER_HOST;
-  let port: number | undefined =
-    env.MURAKUMO_ROUTER_PORT !== undefined ? Number(env.MURAKUMO_ROUTER_PORT) : undefined;
-  let tokenFile: string | undefined = env.MURAKUMO_ROUTER_TOKEN_FILE;
+  let host: string | undefined = readEnv(env, ROUTER_ENV.host);
+  const envPort = readEnv(env, ROUTER_ENV.port);
+  let port: number | undefined = envPort !== undefined ? Number(envPort) : undefined;
+  let tokenFile: string | undefined = readEnv(env, ROUTER_ENV.tokenFile);
   let kekkaiGatePath: string | undefined = env.MURAKUMO_KEKKAI_GATE_PATH;
   let kekkaiAuthoritySpki: string | undefined = env.MURAKUMO_KEKKAI_AUTHORITY_SPKI;
   let kekkaiRequireSignature = env.MURAKUMO_KEKKAI_REQUIRE_SIGNATURE === "true";
@@ -147,8 +149,8 @@ export function buildRouterOptionsFromServiceCli(
     peers: topology.peers,
     limits: topology.limits,
     authTokenFile: cli.tokenFile,
-    authToken: cli.tokenFile ? undefined : env.MURAKUMO_ROUTER_TOKEN,
-    authTokenSha256: cli.tokenFile ? undefined : env.MURAKUMO_ROUTER_TOKEN_SHA256,
+    authToken: cli.tokenFile ? undefined : readEnv(env, ROUTER_ENV.token),
+    authTokenSha256: cli.tokenFile ? undefined : readEnv(env, ROUTER_ENV.tokenSha256),
   };
 }
 
@@ -169,7 +171,7 @@ export async function startRouterService(
           "  --config <path>      Peer topology JSON path (or env MURAKUMO_FLEET_CONFIG)",
           "  --host <addr>        Bind host override (default: config.host or 127.0.0.1)",
           "  --port <num>         Bind port override (default: config.port or 18230)",
-          "  --token-file <path>  File containing Bearer origin token (or env MURAKUMO_ROUTER_TOKEN_FILE)",
+          "  --token-file <path>  File containing Bearer origin token (or env YAMATA_ROUTER_TOKEN_FILE)",
           "  --validate-only      Validate topology JSON and exit without starting HTTP server",
         ].join("\n"),
       );

@@ -24,25 +24,34 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
+import {
+  bothHeaders,
+  GATEWAY_ENV,
+  GATEWAY_REQUEST_HEADERS,
+  GATEWAY_RESPONSE_HEADERS,
+  legacyNameCounts,
+  readEnv,
+  readHeader,
+} from "./names.mts";
 
-const HOST = process.env.MURAKUMO_MCP_HOST || "127.0.0.1";
-const PORT = Number(process.env.MURAKUMO_MCP_PORT || 18236);
-const TUNNEL_PORT = Number(process.env.MURAKUMO_DAN_TUNNEL_PORT || 18237);
-const PUBLIC_BASE_URL = (process.env.MURAKUMO_QWEN4_BASE_URL || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
+const HOST = readEnv(process.env, GATEWAY_ENV.mcpHost) || "127.0.0.1";
+const PORT = Number(readEnv(process.env, GATEWAY_ENV.mcpPort) || 18236);
+const TUNNEL_PORT = Number(readEnv(process.env, GATEWAY_ENV.danTunnelPort) || 18237);
+const PUBLIC_BASE_URL = (readEnv(process.env, GATEWAY_ENV.qwen4BaseUrl) || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
 const PUBLIC_READY_URL =
-  process.env.MURAKUMO_QWEN4_READY_URL || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b";
-const DEFAULT_MODEL = process.env.MURAKUMO_QWEN4_MODEL || "qwen4-35b-a3b";
-const ALLOW_CLOSED_FALLBACK = (process.env.MURAKUMO_QWEN4_CLOSED_FALLBACK ?? "1") !== "0";
-const PREFER_LOCAL = (process.env.MURAKUMO_QWEN4_PREFER_LOCAL ?? "1") !== "0";
-const DAN_SSH_HOST = process.env.MURAKUMO_DAN_SSH_HOST || "dan-lan";
+  readEnv(process.env, GATEWAY_ENV.qwen4ReadyUrl) || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b";
+const DEFAULT_MODEL = readEnv(process.env, GATEWAY_ENV.qwen4Model) || "qwen4-35b-a3b";
+const ALLOW_CLOSED_FALLBACK = (readEnv(process.env, GATEWAY_ENV.qwen4ClosedFallback) ?? "1") !== "0";
+const PREFER_LOCAL = (readEnv(process.env, GATEWAY_ENV.qwen4PreferLocal) ?? "1") !== "0";
+const DAN_SSH_HOST = readEnv(process.env, GATEWAY_ENV.danSshHost) || "dan-lan";
 const DAN_TOKEN_PATH = "/Users/node/Library/Application Support/MurakumoInference/router/origin-token";
-const MAX_CONCURRENT = Math.max(1, Number(process.env.MURAKUMO_MAX_CONCURRENT || 3));
-const MAX_QUEUE = Math.max(4, Number(process.env.MURAKUMO_MAX_QUEUE || 64));
-const ADMISSION_WAIT_MS = Math.max(5_000, Number(process.env.MURAKUMO_ADMISSION_WAIT_MS || 180_000));
-const UPSTREAM_TIMEOUT_MS = Math.max(30_000, Number(process.env.MURAKUMO_UPSTREAM_TIMEOUT_MS || 905_000));
+const MAX_CONCURRENT = Math.max(1, Number(readEnv(process.env, GATEWAY_ENV.maxConcurrent) || 3));
+const MAX_QUEUE = Math.max(4, Number(readEnv(process.env, GATEWAY_ENV.maxQueue) || 64));
+const ADMISSION_WAIT_MS = Math.max(5_000, Number(readEnv(process.env, GATEWAY_ENV.admissionWaitMs) || 180_000));
+const UPSTREAM_TIMEOUT_MS = Math.max(30_000, Number(readEnv(process.env, GATEWAY_ENV.upstreamTimeoutMs) || 905_000));
 // Long prompts hold a Mac mini for minutes; keep some slots free of them so short calls are never starved (AWAI-4366).
-const LONG_BODY_BYTES = Math.max(1, Number(process.env.MURAKUMO_LONG_BODY_BYTES || 80_000));
-const MAX_LONG = Math.max(1, Number(process.env.MURAKUMO_MAX_LONG || Math.max(1, MAX_CONCURRENT - 2)));
+const LONG_BODY_BYTES = Math.max(1, Number(readEnv(process.env, GATEWAY_ENV.longBodyBytes) || 80_000));
+const MAX_LONG = Math.max(1, Number(readEnv(process.env, GATEWAY_ENV.maxLong) || Math.max(1, MAX_CONCURRENT - 2)));
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const CONTEXT_WINDOW = 65536;
 const STARTED_AT_MS = Date.now();
@@ -779,7 +788,7 @@ async function handleOpenAiProxy(
   };
   res.on("close", onClose);
 
-  const routeHeader = String(req.headers["x-murakumo-route-prefer"] || "").toLowerCase().trim();
+  const routeHeader = String(readHeader(req.headers, GATEWAY_REQUEST_HEADERS.routePrefer) || "").toLowerCase().trim();
   const authHeader = req.headers.authorization;
   const hasRealCallerAuth =
     typeof authHeader === "string" &&
@@ -819,7 +828,7 @@ async function handleOpenAiProxy(
         res.writeHead(up.status, {
           "content-type": up.headers.get("content-type") || (wantStream ? "text/event-stream; charset=utf-8" : "application/json"),
           "cache-control": "no-store",
-          "x-murakumo-route": "murakumo.cloud",
+          ...bothHeaders(GATEWAY_RESPONSE_HEADERS.route, "murakumo.cloud"),
           ...(node ? { "x-murakumo-node": node } : {}),
         });
         await pipeline(Readable.fromWeb(up.body as unknown as import("node:stream/web").ReadableStream), res);
@@ -860,8 +869,8 @@ async function handleOpenAiProxy(
         up.headers.get("content-type") ||
         (up.ok && wantStream ? "text/event-stream; charset=utf-8" : "application/json"),
       "cache-control": "no-store",
-      "x-murakumo-route": "dan-lan-persistent-tunnel",
-      "x-murakumo-attempts": String(attempts),
+      ...bothHeaders(GATEWAY_RESPONSE_HEADERS.route, "dan-lan-persistent-tunnel"),
+      ...bothHeaders(GATEWAY_RESPONSE_HEADERS.attempts, String(attempts)),
       ...(node ? { "x-murakumo-node": node } : {}),
     };
     if (up.headers.get("retry-after")) {
@@ -961,6 +970,7 @@ function getGatewayHealthSnapshot() {
     public_base: PUBLIC_BASE_URL,
     prefer_local: PREFER_LOCAL,
     endpoints: ["/mcp", "/v1/models", "/v1/chat/completions", "/v1/responses", "/health", "/ready"],
+    legacy_names: legacyNameCounts(),
     tunnel: {
       up: tunnelUp,
       port: TUNNEL_PORT,

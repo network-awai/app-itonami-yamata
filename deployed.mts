@@ -1,8 +1,14 @@
 /**
  * What runs on dan-lan for the yamata fleet router, and whether it equals git.
  *
- *   node deployed.mts manifest   # repo sha256 of every deployed file
- *   node deployed.mts verify     # ssh dan-lan, compare sha256 (read-only)
+ *   node deployed.mts manifest      # repo sha256 of every deployed file
+ *   node deployed.mts verify        # ssh dan-lan, compare sha256 (read-only)
+ *   node deployed.mts switch-label  # load network.awai.yamata.router in place of the old label
+ *   node deployed.mts legacy        # old router names seen in the router log (read-only)
+ *
+ * switch-label unloads cloud.murakumo.inference.router and loads the yamata label
+ * (both bind :18230, so they cannot run side by side), waits for :18230, and on
+ * failure loads the old label again. The old plist stays on the host as rollback.
  *
  * `verify` only runs `shasum -a 256` on the host. It never reads token, key or
  * known_hosts files and never copies anything (ADR-0093). Exit 1 on any mismatch.
@@ -12,13 +18,15 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL, summarizeLegacyLog, WINDOW_OPENED } from "./names.mts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = here;
 
 export const HOST = "dan-lan";
 export const ROUTER_DIR = "/Users/node/Library/Application Support/MurakumoInference/router";
-export const LAUNCH_AGENT = "/Users/node/Library/LaunchAgents/cloud.murakumo.inference.router.plist";
+export const LAUNCH_AGENT = `/Users/node/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist`;
+export const ROUTER_PORT = 18230;
 
 export interface DeployedFile {
   readonly repoPath: string;
@@ -33,8 +41,22 @@ export const deployedFiles: readonly DeployedFile[] = [
   { repoPath: "kekkai-gate.mts", hostPath: `${ROUTER_DIR}/kekkai-gate.mts` },
   { repoPath: "node-7735hs.mts", hostPath: `${ROUTER_DIR}/node-7735hs.mts` },
   { repoPath: "deploy/dan-lan/fleet-dan-lan.json", hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
-  { repoPath: "deploy/dan-lan/cloud.murakumo.inference.router.plist", hostPath: LAUNCH_AGENT },
+  { repoPath: "names.mts", hostPath: `${ROUTER_DIR}/names.mts` },
+  { repoPath: "deploy/dan-lan/network.awai.yamata.router.plist", hostPath: LAUNCH_AGENT },
 ];
+
+/**
+ * Rollback copy kept on the host during the dual-name window: the plist under the
+ * old label, unchanged since kotoba-lang/murakumo#727 (same program and paths).
+ * Its bytes are no longer in git; verify checks the host copy still has them.
+ */
+export const legacyLaunchAgent = {
+  hostPath: `/Users/node/Library/LaunchAgents/${LEGACY_LAUNCH_AGENT_LABEL}.plist`,
+  sha256: "0f6859a97433350b12d1c6c960e1d9df8f6b7d49ac77d056a0fe5dfdcda0147f",
+} as const;
+
+/** Router logs that carry legacy_name_seen lines (no bodies, values or callers). */
+export const ROUTER_LOG = `${ROUTER_DIR}/service.stdout.log`;
 
 /**
  * Host-local, not secret, not in git: LAN tunnel targets. Its shape is
@@ -84,10 +106,21 @@ export function repoSha256(repoPath: string): string {
   return createHash("sha256").update(readFileSync(join(repoRoot, repoPath))).digest("hex");
 }
 
+function ssh(...args: string[]): string {
+  return execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, ...args], { encoding: "utf8" });
+}
+
+function sshOk(...args: string[]): boolean {
+  try {
+    ssh(...args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hostSha256(paths: readonly string[]): Map<string, string> {
-  const out = execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, "shasum", "-a", "256", ...paths.map((p) => `'${p}'`)], {
-    encoding: "utf8",
-  });
+  const out = ssh("shasum", "-a", "256", ...paths.map((p) => `'${p}'`));
   const map = new Map<string, string>();
   for (const line of out.trim().split("\n")) {
     const m = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
@@ -98,6 +131,15 @@ function hostSha256(paths: readonly string[]): Map<string, string> {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] ?? "manifest";
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const listening = () => sshOk("/usr/sbin/lsof", "-nP", `-iTCP:${ROUTER_PORT}`, "-sTCP:LISTEN");
+  const waitListening = async (seconds: number): Promise<boolean> => {
+    for (let i = 0; i < seconds; i++) {
+      if (listening()) return true;
+      await sleep(1000);
+    }
+    return false;
+  };
   if (cmd === "manifest") {
     for (const f of deployedFiles) console.log(`${repoSha256(f.repoPath)}  ${f.repoPath} -> ${HOST}:${f.hostPath}`);
   } else if (cmd === "verify") {
@@ -110,9 +152,39 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       if (!ok) bad += 1;
       console.log(`${ok ? "match   " : "MISMATCH"} ${want} ${got === want ? "" : `host=${got} `}${relative(".", join(repoRoot, f.repoPath))}`);
     }
-    process.exit(bad ? 1 : 0);
+    const legacy = hostSha256([legacyLaunchAgent.hostPath]).get(legacyLaunchAgent.hostPath) ?? "missing";
+    const legacyOk = legacy === legacyLaunchAgent.sha256;
+    console.log(`${legacyOk ? "rollback" : "MISMATCH"} ${legacyLaunchAgent.sha256} ${legacyOk ? "" : `host=${legacy} `}${LEGACY_LAUNCH_AGENT_LABEL}.plist (not loaded)`);
+    process.exit(bad || !legacyOk ? 1 : 0);
+  } else if (cmd === "switch-label") {
+    const uid = ssh("id", "-u").trim();
+    const domain = `gui/${uid}`;
+    const loaded = (label: string) => sshOk("launchctl", "print", `${domain}/${label}`);
+    if (loaded(LAUNCH_AGENT_LABEL)) {
+      console.log(`already loaded ${LAUNCH_AGENT_LABEL}; nothing to switch`);
+      process.exit(0);
+    }
+    const t0 = Date.now();
+    if (loaded(LEGACY_LAUNCH_AGENT_LABEL)) ssh("launchctl", "bootout", `${domain}/${LEGACY_LAUNCH_AGENT_LABEL}`);
+    for (let i = 0; i < 15 && listening(); i++) await sleep(1000);
+    ssh("launchctl", "bootstrap", domain, `'${LAUNCH_AGENT}'`);
+    if (await waitListening(45)) {
+      console.log(`switched to ${LAUNCH_AGENT_LABEL}: :${ROUTER_PORT} listening after ${Date.now() - t0} ms; rollback plist kept at ${legacyLaunchAgent.hostPath}`);
+      process.exit(0);
+    }
+    console.error(`${LAUNCH_AGENT_LABEL} did not listen on :${ROUTER_PORT}; rolling back`);
+    sshOk("launchctl", "bootout", `${domain}/${LAUNCH_AGENT_LABEL}`);
+    ssh("launchctl", "bootstrap", domain, `'${legacyLaunchAgent.hostPath}'`);
+    console.error(`rolled back to ${LEGACY_LAUNCH_AGENT_LABEL}: listening=${await waitListening(45)}`);
+    process.exit(1);
+  } else if (cmd === "legacy") {
+    const text = ssh("grep", "-h", "legacy_name_seen", `'${ROUTER_LOG}'`, "||", "true");
+    // A log newer than the window (rotated or removed) only covers time since it began.
+    const born = new Date(Number(ssh("stat", "-f", "%B", `'${ROUTER_LOG}'`).trim()) * 1000).toISOString();
+    const summary = summarizeLegacyLog(text, born > WINDOW_OPENED ? born : WINDOW_OPENED);
+    console.log(JSON.stringify({ host: HOST, log: "service.stdout.log", windowOpened: WINDOW_OPENED, ...summary }, null, 2));
   } else {
-    console.error("usage: deployed.mts manifest|verify");
+    console.error("usage: deployed.mts manifest|verify|switch-label|legacy");
     process.exit(2);
   }
 }

@@ -9,11 +9,12 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test router.test.mts supervisor.test.mts telemetry-sync.test.mts orca-gateway/gateway.test.mts",
-    "test:router": "node --test router.test.mts supervisor.test.mts telemetry-sync.test.mts",
+    "test": "node --test router.test.mts names.test.mts supervisor.test.mts telemetry-sync.test.mts orca-gateway/gateway.test.mts",
+    "test:router": "node --test router.test.mts names.test.mts supervisor.test.mts telemetry-sync.test.mts",
     "test:orca-gateway": "node --test orca-gateway/gateway.test.mts",
     "deployed:verify": "node deployed.mts verify",
-    "gateway:verify": "node orca-gateway/install.mts verify"
+    "gateway:verify": "node orca-gateway/install.mts verify",
+    "legacy-names": "node deployed.mts legacy && node orca-gateway/install.mts legacy"
   },
   "packageManager": "pnpm@10.17.1"
 }

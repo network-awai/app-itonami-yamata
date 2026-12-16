@@ -36,7 +36,7 @@ The router, gate, node profile, supervisor and telemetry bridge came from
 Everything under `deployedFiles` in `deployed.mts` is copied byte-for-byte from
 `main` to `dan-lan:~/Library/Application Support/MurakumoInference/router/`.
 Keep the previous files in `backups-pre-*/` on the host before you copy, restart
-with `launchctl kickstart -k gui/<uid>/cloud.murakumo.inference.router`, then:
+with `launchctl kickstart -k gui/<uid>/network.awai.yamata.router`, then:
 
 ```
 node deployed.mts verify   # read-only sha256 comparison over ssh
@@ -59,10 +59,59 @@ the host.
 
 ## Wire names
 
-The header names (`x-murakumo-*`), environment variables (`MURAKUMO_*`), the
-LaunchAgent labels and the host directory keep their current names: the Orca
-gateway, the public API and dan-lan depend on them. Renaming them to yamata needs
-a window in which both names are accepted; it is not part of the move.
+The router and the Orca gateway own these names; they were `x-murakumo-*` /
+`MURAKUMO_*` and are now yamata names (rp-router-names, kotoba-lang/kusanagi#4):
+
+| Old | New | Where |
+| --- | --- | --- |
+| `x-murakumo-prefix-key` (request) | `x-yamata-prefix-key` | router |
+| `x-murakumo-prefix-affinity` (response) | `x-yamata-prefix-affinity` | router |
+| `x-murakumo-route-prefer` (request) | `x-yamata-route-prefer` | gateway |
+| `x-murakumo-route`, `x-murakumo-attempts` (response) | `x-yamata-route`, `x-yamata-attempts` | gateway |
+| `MURAKUMO_ROUTER_{HOST,PORT,TOKEN,TOKEN_FILE,TOKEN_SHA256}` | `YAMATA_ROUTER_*` | router-service |
+| `MURAKUMO_MCP_{HOST,PORT,HTTP_BASE}`, `MURAKUMO_QWEN4_*`, `MURAKUMO_MAX_{CONCURRENT,QUEUE,LONG}`, `MURAKUMO_{LONG_BODY_BYTES,UPSTREAM_TIMEOUT_MS,ADMISSION_WAIT_MS,DAN_SSH_HOST,DAN_TUNNEL_PORT}` | same suffix under `YAMATA_` | gateway |
+| LaunchAgent `cloud.murakumo.inference.router` | `network.awai.yamata.router` | dan-lan |
+| LaunchAgent `cloud.murakumo.qwen4-mcp-http` | `network.awai.yamata.orca-gateway` | 21mbp |
+
+The labels follow the owned `network.awai.<app>.<component>` convention
+(`network.awai.yataverse.lan-storage`, `network.awai.fleet.diskprobe`,
+`network.awai.repo-ci-watch`).
+
+Still murakumo names, because they describe the network, not the router:
+`x-murakumo-node`, `-hardware-class`, `-engine`, `-tier`, `-tier-strict`,
+`-kekkai-gate`; `MURAKUMO_FLEET_CONFIG`, `MURAKUMO_KEKKAI_*`,
+`MURAKUMO_DEFAULT_TIER_POLICY`; `MURAKUMO_API_KEY` (the api.murakumo.cloud key);
+the public API's `x-murakumo-route-head`; the MCP tool names
+`murakumo_qwen4_chat` / `murakumo_qwen4_health` and the `/health` service id
+`murakumo-qwen4-mcp-http`; the other `cloud.murakumo.inference.*` agents on dan-lan
+(qwen4, tunnel). The host directories (`MurakumoInference/router`,
+`~/.orca/tools/murakumo-qwen4-mcp`) keep their paths.
+
+### Dual-name window
+
+Opened 2026-12-16 (measured from `WINDOW_OPENED`, 2026-12-17T00:00Z). Until it
+closes, the router and gateway accept both names (the yamata name wins), send both
+response headers, and log each old-name use as a `legacy_name_seen` line with the
+name, a count and a time only, at most once per 10 minutes per name (`names.mts`,
+`orca-gateway/names.mts`). `/health` shows the counts since start.
+
+```
+pnpm run legacy-names   # deployed.mts legacy + install.mts legacy (read-only)
+```
+
+The old names are removed when both logs show no `legacy_name_seen` for 14 days
+(`quiet: true`), so not before 2026-12-31. The old LaunchAgent plists stay on the
+hosts, not loaded, as rollback until then (`verify` checks their sha256).
+To switch a host to the yamata label, or roll back:
+
+```
+node deployed.mts switch-label            # dan-lan router
+node orca-gateway/install.mts switch-label # 21mbp gateway
+```
+
+Both unload the old label and load the new one (they share a port, so they
+cannot run side by side), wait for the port or `/health`, and load the old label
+again on failure.
 
 ## Tests and CI
 

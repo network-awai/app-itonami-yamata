@@ -4,21 +4,21 @@
 <dict>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>MURAKUMO_MAX_CONCURRENT</key>
+		<key>YAMATA_MAX_CONCURRENT</key>
 		<string>8</string>
-		<key>MURAKUMO_MCP_HOST</key>
+		<key>YAMATA_MCP_HOST</key>
 		<string>127.0.0.1</string>
-		<key>MURAKUMO_MCP_PORT</key>
+		<key>YAMATA_MCP_PORT</key>
 		<string>18236</string>
-		<key>MURAKUMO_QWEN4_BASE_URL</key>
+		<key>YAMATA_QWEN4_BASE_URL</key>
 		<string>https://api.murakumo.cloud/v1</string>
-		<key>MURAKUMO_QWEN4_READY_URL</key>
+		<key>YAMATA_QWEN4_READY_URL</key>
 		<string>https://api.murakumo.cloud/ready?model=qwen4-35b-a3b</string>
 	</dict>
 	<key>KeepAlive</key>
 	<true/>
 	<key>Label</key>
-	<string>cloud.murakumo.qwen4-mcp-http</string>
+	<string>network.awai.yamata.orca-gateway</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/opt/homebrew/opt/node@24/bin/node</string>
