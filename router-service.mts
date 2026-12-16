@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node
 /**
- * Heterogeneous Fleet Router service CLI for kotoba-lang/murakumo.
+ * Heterogeneous fleet router service CLI for yamata (network-awai/app-itonami-yamata).
  *
  * Loads peer topology from a JSON config file (--config or MURAKUMO_FLEET_CONFIG)
  * and authentication material from a token file (--token-file / MURAKUMO_ROUTER_TOKEN_FILE)
@@ -163,7 +163,7 @@ export async function startRouterService(
     if ((err as { isHelp?: boolean }).isHelp) {
       console.log(
         [
-          "Usage: node tools/fleet-router/router-service.mts --config <fleet.json> [options]",
+          "Usage: node router-service.mts --config <fleet.json> [options]",
           "",
           "Options:",
           "  --config <path>      Peer topology JSON path (or env MURAKUMO_FLEET_CONFIG)",

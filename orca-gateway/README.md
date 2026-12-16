@@ -1,0 +1,46 @@
+# Orca local gateway (`murakumo-qwen4-mcp`)
+
+The loopback gateway on 21mbp that Orca bots call: `http://127.0.0.1:18236`
+(`/mcp`, `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/health`, `/ready`).
+It sends requests to the dan-lan fleet router through an ssh forward
+(`127.0.0.1:18237 -> dan-lan:18230`) and falls back to `https://api.murakumo.cloud/v1`.
+
+This directory is the source of truth. The deployed copy in
+`~/.orca/tools/murakumo-qwen4-mcp/` and the LaunchAgent
+`~/Library/LaunchAgents/cloud.murakumo.qwen4-mcp-http.plist` must equal it by sha256.
+
+| File | Role |
+| --- | --- |
+| `http-mcp.mts` | The gateway launchd runs (v2.1.0) |
+| `server.mts` | stdio MCP variant |
+| `call.mts` | CLI client |
+| `verify-stability.mts` | Live stability check against a running gateway |
+| `cloud.murakumo.qwen4-mcp-http.plist.template` | LaunchAgent; `__HOME__` is filled in on install |
+| `install.mts` | `verify` (read-only sha256) and `install [--restart]` with a rollback copy |
+| `gateway.test.mts` | Secret/port checks and a process test against a stub upstream (no egress) |
+
+```
+node orca-gateway/install.mts verify
+node orca-gateway/install.mts install --restart   # after a merge to main
+pnpm run test:orca-gateway
+```
+
+`install` saves each replaced file to `rollback/<name>.<sha8>` first. To roll
+back, copy that file back and run `launchctl kickstart -k gui/$(id -u)/cloud.murakumo.qwen4-mcp-http`.
+
+No secrets are in these files (ADR-0093). The router token is read over ssh into
+process RAM at runtime. `MURAKUMO_API_KEY`, if set, comes from the environment.
+
+The dated `http-mcp.mts.bak-*` files in the deploy dir are older edits made
+outside git. They are not used, and they are not copied here.
+
+The test runs locally (`pnpm run test:orca-gateway`) and on the Awai VM CI plane
+(job `yamata` in `.awai/ci.json`, status `awai-vm/yamata` on each PR head).
+
+Canonical owner: yamata. This gateway is the router's loopback client adapter
+for Orca: its primary path is the router's private origin contract (ssh forward
+to `:18230`, the origin token read by path, `/health` and `/ready`), so it changes
+when the router does. The public front door (`api.murakumo.cloud`, cloud-murakumo
+`packages/api`) is only its failover URL. Moved from
+network-awai/cloud-murakumo `packages/api/tools/orca-local-gateway/` (cloud-murakumo#375);
+the deployed files kept their bytes, so the live gateway was not restarted.

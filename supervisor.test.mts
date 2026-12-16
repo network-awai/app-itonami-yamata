@@ -7,7 +7,7 @@ import { parseTunnels } from "./dan-fleet-supervisor.mts";
 import { deadFiles, deployedFiles, hostLocalFiles, hostSecretFiles, repoSha256 } from "./deployed.mts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, "..", "..");
+const repoRoot = here;
 const supervisor = readFileSync(join(here, "dan-fleet-supervisor.mts"), "utf8");
 const configText = readFileSync(join(here, "deploy", "dan-lan", "fleet-dan-lan.json"), "utf8");
 const config = JSON.parse(configText) as {
