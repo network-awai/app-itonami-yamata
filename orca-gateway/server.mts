@@ -8,14 +8,15 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import * as readline from "node:readline";
+import { GATEWAY_ENV, readEnv } from "./names.mts";
 
 const execFileAsync = promisify(execFile);
 
-const PUBLIC_BASE_URL = (process.env.MURAKUMO_QWEN4_BASE_URL || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
-const PUBLIC_READY_URL = (process.env.MURAKUMO_QWEN4_READY_URL || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b");
-const DEFAULT_MODEL = process.env.MURAKUMO_QWEN4_MODEL || "qwen4-35b-a3b";
-const ALLOW_CLOSED_FALLBACK = (process.env.MURAKUMO_QWEN4_CLOSED_FALLBACK ?? "1") !== "0";
-const DAN_SSH_HOST = process.env.MURAKUMO_DAN_SSH_HOST || "dan-lan";
+const PUBLIC_BASE_URL = (readEnv(process.env, GATEWAY_ENV.qwen4BaseUrl) || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
+const PUBLIC_READY_URL = (readEnv(process.env, GATEWAY_ENV.qwen4ReadyUrl) || "https://api.murakumo.cloud/ready?model=qwen4-35b-a3b");
+const DEFAULT_MODEL = readEnv(process.env, GATEWAY_ENV.qwen4Model) || "qwen4-35b-a3b";
+const ALLOW_CLOSED_FALLBACK = (readEnv(process.env, GATEWAY_ENV.qwen4ClosedFallback) ?? "1") !== "0";
+const DAN_SSH_HOST = readEnv(process.env, GATEWAY_ENV.danSshHost) || "dan-lan";
 const DAN_CLIENT_PY = "/Users/node/Library/Application Support/MurakumoInference/router/orca-client.py";
 
 interface JsonRpcRequest {

@@ -11,6 +11,10 @@
           "run": "node --test router.test.mts"
         },
         {
+          "id": "names",
+          "run": "node --test names.test.mts"
+        },
+        {
           "id": "supervisor",
           "run": "node --test supervisor.test.mts"
         },

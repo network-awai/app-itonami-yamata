@@ -12,6 +12,8 @@
  *   - Silence-bounded limits (streamIdleMs, streamTotalMs, replyTotalMs)
  *   - 503 no_ready_capacity with retry-after: 5
  *   - Response headers x-murakumo-node and x-murakumo-hardware-class
+ *   - Router-owned names x-yamata-prefix-key / x-yamata-prefix-affinity; the old
+ *     x-murakumo-* names are accepted and sent during the window (names.mts)
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -23,6 +25,13 @@ import {
   type KekkaiGateConfig,
 } from "./kekkai-gate.mts";
 import { isValidNodeId, NODE_ID_PATTERN, type HardwareClass } from "./node-7735hs.mts";
+import {
+  bothHeaders,
+  legacyNameCounts,
+  readHeader,
+  ROUTER_REQUEST_HEADERS,
+  ROUTER_RESPONSE_HEADERS,
+} from "./names.mts";
 
 export { PINNED_KEKKAI_AUTHORITY_SPKI, type HardwareClass, type KekkaiGateConfig };
 export type DefaultTierPolicy = "prefer-interactive" | "strict-interactive-default" | "any";
@@ -121,6 +130,8 @@ export interface FleetHealthResponse {
   defaultTierPolicy: DefaultTierPolicy;
   kekkaiGate: KekkaiGateHealthSummary;
   peers: Record<string, PeerHealthReport>;
+  /** Old murakumo router names used since start (dual-name window, names.mts). */
+  legacyNames: Record<string, number>;
 }
 
 export interface FleetRouter {
@@ -777,6 +788,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
           excludedNodes,
         },
         peers: peersOut,
+        legacyNames: legacyNameCounts(),
       },
     };
   }
@@ -876,10 +888,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       }
     }
 
-    const prefixHeader =
-      typeof req.headers["x-murakumo-prefix-key"] === "string"
-        ? req.headers["x-murakumo-prefix-key"]
-        : undefined;
+    const prefixHeader = readHeader(req.headers, ROUTER_REQUEST_HEADERS.prefixKey);
     const affinityScope: BackendTier | "any" = preferredTier ?? "any";
     const affinityKey = computePrefixAffinityKey(model, parsedBody, affinityScope, prefixHeader);
     const selected = selectCandidate(model, affinityKey, preferredTier, strictTier);
@@ -934,7 +943,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       "x-murakumo-hardware-class": chosen.config.hardwareClass,
       "x-murakumo-engine": chosen.config.engine,
       "x-murakumo-tier": chosen.config.tier,
-      "x-murakumo-prefix-affinity": affinityStatus,
+      ...bothHeaders(ROUTER_RESPONSE_HEADERS.prefixAffinity, affinityStatus),
       "x-murakumo-kekkai-gate": kekkaiTracker.isEnabled() ? "authorized" : "disabled",
       "cache-control": "no-store",
     };

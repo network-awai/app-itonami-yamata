@@ -7,16 +7,17 @@ It sends requests to the dan-lan fleet router through an ssh forward
 
 This directory is the source of truth. The deployed copy in
 `~/.orca/tools/murakumo-qwen4-mcp/` and the LaunchAgent
-`~/Library/LaunchAgents/cloud.murakumo.qwen4-mcp-http.plist` must equal it by sha256.
+`~/Library/LaunchAgents/network.awai.yamata.orca-gateway.plist` must equal it by sha256.
 
 | File | Role |
 | --- | --- |
 | `http-mcp.mts` | The gateway launchd runs (v2.1.0) |
+| `names.mts` | Gateway wire names, old/new, for the dual-name window (see the top README) |
 | `server.mts` | stdio MCP variant |
 | `call.mts` | CLI client |
 | `verify-stability.mts` | Live stability check against a running gateway |
-| `cloud.murakumo.qwen4-mcp-http.plist.template` | LaunchAgent; `__HOME__` is filled in on install |
-| `install.mts` | `verify` (read-only sha256) and `install [--restart]` with a rollback copy |
+| `network.awai.yamata.orca-gateway.plist.template` | LaunchAgent; `__HOME__` is filled in on install |
+| `install.mts` | `verify` (read-only sha256), `install [--restart]` with a rollback copy, `switch-label`, `legacy` |
 | `gateway.test.mts` | Secret/port checks and a process test against a stub upstream (no egress) |
 
 ```
@@ -26,7 +27,7 @@ pnpm run test:orca-gateway
 ```
 
 `install` saves each replaced file to `rollback/<name>.<sha8>` first. To roll
-back, copy that file back and run `launchctl kickstart -k gui/$(id -u)/cloud.murakumo.qwen4-mcp-http`.
+back, copy that file back and run `launchctl kickstart -k gui/$(id -u)/network.awai.yamata.orca-gateway`.
 
 No secrets are in these files (ADR-0093). The router token is read over ssh into
 process RAM at runtime. `MURAKUMO_API_KEY`, if set, comes from the environment.

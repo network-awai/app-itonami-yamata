@@ -1167,13 +1167,14 @@ describe("Phase A Kekkai admission gate, signed netmap v2, and 2-tier isolation 
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
           "x-murakumo-tier": "agent-batch",
-          "x-murakumo-prefix-key": "shared-cache-key",
+          "x-yamata-prefix-key": "shared-cache-key",
         },
         body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "batch ok" }] }),
       });
       assert.equal(batchResp.status, 200);
       assert.equal(batchResp.headers.get("x-murakumo-node"), "7735hs-mq-220");
       assert.equal(batchResp.headers.get("x-murakumo-tier"), "agent-batch");
+      assert.equal(batchResp.headers.get("x-yamata-prefix-affinity"), "miss");
       assert.equal(batchResp.headers.get("x-murakumo-prefix-affinity"), "miss");
       assert.equal(batchResp.headers.get("x-murakumo-kekkai-gate"), "authorized");
 
@@ -1199,7 +1200,7 @@ describe("Phase A Kekkai admission gate, signed netmap v2, and 2-tier isolation 
         headers: {
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
-          "x-murakumo-prefix-key": "shared-cache-key",
+          "x-yamata-prefix-key": "shared-cache-key",
         },
         body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "i1" }] }),
       });
@@ -1219,6 +1220,9 @@ describe("Phase A Kekkai admission gate, signed netmap v2, and 2-tier isolation 
       assert.equal(i2.status, 200);
       assert.equal(i2.headers.get("x-murakumo-node"), "dan");
       assert.equal(i2.headers.get("x-murakumo-prefix-affinity"), "hit");
+      // i2 used the old header name (dual-name window): same key, counted for removal.
+      assert.equal(i2.headers.get("x-yamata-prefix-affinity"), "hit");
+      assert.ok((router.getHealthReport().body.legacyNames["x-murakumo-prefix-key"] ?? 0) >= 1);
     } finally {
       await router.close();
       await Promise.all([dan.close(), pc.close()]);
@@ -1360,7 +1364,7 @@ describe("router-service selfNodeId preservation", () => {
     try {
       const opts = buildRouterOptionsFromServiceCli(
         { configPath: cfgPath, validateOnly: true },
-        { MURAKUMO_ROUTER_TOKEN: "tok" },
+        { YAMATA_ROUTER_TOKEN: "tok" },
       );
       assert.equal(opts.kekkaiGate?.selfNodeId, "dan");
     } finally {
