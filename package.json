@@ -1,0 +1,19 @@
+{
+  "name": "@network-awai/app-itonami-yamata",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "yamata: engine-neutral fleet front-door router for the Awai inference fleet (Itonami app).",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test router.test.mts supervisor.test.mts telemetry-sync.test.mts orca-gateway/gateway.test.mts",
+    "test:router": "node --test router.test.mts supervisor.test.mts telemetry-sync.test.mts",
+    "test:orca-gateway": "node --test orca-gateway/gateway.test.mts",
+    "deployed:verify": "node deployed.mts verify",
+    "gateway:verify": "node orca-gateway/install.mts verify"
+  },
+  "packageManager": "pnpm@10.17.1"
+}

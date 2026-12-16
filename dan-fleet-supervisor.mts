@@ -1,6 +1,6 @@
 #!/usr/bin/env -S /opt/homebrew/bin/node
 /**
- * Production supervisor for dan-lan heterogeneous Murakumo router:
+ * Production supervisor for the dan-lan yamata fleet router:
  *   - 8x Mac mini M4 16GB (Splash 1.7.7/1.7.8, qwen4-35b-a3b)
  *   - 1x AMD Ryzen 7 7735HS Awai OS (LXYMQR720265220 via gad restricted SSH->ADB forward, qwen3-8b-q4_k_m)
  *

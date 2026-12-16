@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node
 /**
  * AMD Ryzen 7 7735HS (Rembrandt / Radeon 680M 12 CU) hardware profile and
- * VALIDATE_ONLY preflight evaluator for kotoba-lang/murakumo.
+ * VALIDATE_ONLY preflight evaluator for the yamata fleet router (network-awai/app-itonami-yamata).
  *
  * Strictly typed Node 24 TypeScript (.mts), zero external dependencies,
  * fail-closed on missing Vulkan GPU visibility or insufficient RAM/disk.
@@ -169,7 +169,7 @@ export const NODE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_7735HS_PROFILE_PATH = resolve(
   MODULE_DIR,
-  "../../deploy/profiles/7735hs-node-profile.json",
+  "deploy/profiles/7735hs-node-profile.json",
 );
 
 export function isValidNodeId(nodeId: string): boolean {
@@ -622,7 +622,7 @@ export function runCli(argv: string[] = process.argv.slice(2)): number {
   if (flags.help || flags.h || cmd === "help") {
     console.log(
       [
-        "Usage: node tools/fleet-router/node-7735hs.mts <preflight|profile|llama-args> [options]",
+        "Usage: node node-7735hs.mts <preflight|profile|llama-args> [options]",
         "",
         "Commands:",
         "  preflight   Run VALIDATE_ONLY hardware/storage/Vulkan preflight check.",

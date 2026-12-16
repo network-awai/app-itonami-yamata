@@ -1,0 +1,28 @@
+{
+  "schema": "awai-repo-ci.v1",
+  "image": "awai-ci-node24:20261216",
+  "jobs": [
+    {
+      "id": "yamata",
+      "tier": "pr",
+      "steps": [
+        {
+          "id": "router",
+          "run": "node --test router.test.mts"
+        },
+        {
+          "id": "supervisor",
+          "run": "node --test supervisor.test.mts"
+        },
+        {
+          "id": "telemetry-sync",
+          "run": "node --test telemetry-sync.test.mts"
+        },
+        {
+          "id": "orca-gateway",
+          "run": "node --test orca-gateway/gateway.test.mts"
+        }
+      ]
+    }
+  ]
+}

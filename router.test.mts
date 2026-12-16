@@ -31,9 +31,8 @@ import {
 import { buildRouterOptionsFromServiceCli, startRouterService } from "./router-service.mts";
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(TEST_DIR, "../..");
-const EXAMPLE_FLEET_PATH = resolve(REPO_ROOT, "deploy/fleet-router/fleet-mixed-example.json");
-const PROFILE_7735HS_PATH = resolve(REPO_ROOT, "deploy/profiles/7735hs-node-profile.json");
+const EXAMPLE_FLEET_PATH = resolve(TEST_DIR, "deploy/fleet-mixed-example.json");
+const PROFILE_7735HS_PATH = resolve(TEST_DIR, "deploy/profiles/7735hs-node-profile.json");
 
 interface MockBackend {
   url: string;
@@ -140,7 +139,7 @@ describe("node ID and topology config validation", () => {
     }
   });
 
-  it("loads deploy/fleet-router/fleet-mixed-example.json with Mac mini + 7735HS Awai OS + 7735HS Linux peers and zero secrets", () => {
+  it("loads deploy/fleet-mixed-example.json with Mac mini + 7735HS Awai OS + 7735HS Linux peers and zero secrets", () => {
     const topo = loadFleetTopologyFile(EXAMPLE_FLEET_PATH);
     assert.equal(topo.schemaVersion, 1);
     const hwClasses = new Set(topo.peers.map((p) => p.hardwareClass));

@@ -1,5 +1,5 @@
 /**
- * Typed heterogeneous fleet router for kotoba-lang/murakumo.
+ * Typed heterogeneous fleet router: yamata (network-awai/app-itonami-yamata).
  *
  * Supports mixed Mac mini M4 (Splash) and AMD Ryzen 7 7735HS (Awai OS / Linux,
  * llama-server / Ollama) backends with:

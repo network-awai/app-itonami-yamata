@@ -1,8 +1,8 @@
 /**
- * What runs on dan-lan for the Murakumo fleet router, and whether it equals git.
+ * What runs on dan-lan for the yamata fleet router, and whether it equals git.
  *
- *   node tools/fleet-router/deployed.mts manifest   # repo sha256 of every deployed file
- *   node tools/fleet-router/deployed.mts verify     # ssh dan-lan, compare sha256 (read-only)
+ *   node deployed.mts manifest   # repo sha256 of every deployed file
+ *   node deployed.mts verify     # ssh dan-lan, compare sha256 (read-only)
  *
  * `verify` only runs `shasum -a 256` on the host. It never reads token, key or
  * known_hosts files and never copies anything (ADR-0093). Exit 1 on any mismatch.
@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, "..", "..");
+const repoRoot = here;
 
 export const HOST = "dan-lan";
 export const ROUTER_DIR = "/Users/node/Library/Application Support/MurakumoInference/router";
@@ -27,13 +27,13 @@ export interface DeployedFile {
 
 /** Every file the running router loads, mapped to its committed source. */
 export const deployedFiles: readonly DeployedFile[] = [
-  { repoPath: "tools/fleet-router/dan-fleet-supervisor.mts", hostPath: `${ROUTER_DIR}/dan-fleet-supervisor.mts` },
-  { repoPath: "tools/fleet-router/router-service.mts", hostPath: `${ROUTER_DIR}/router-service.mts` },
-  { repoPath: "tools/fleet-router/router.mts", hostPath: `${ROUTER_DIR}/router.mts` },
-  { repoPath: "tools/fleet-router/kekkai-gate.mts", hostPath: `${ROUTER_DIR}/kekkai-gate.mts` },
-  { repoPath: "tools/fleet-router/node-7735hs.mts", hostPath: `${ROUTER_DIR}/node-7735hs.mts` },
-  { repoPath: "tools/fleet-router/deploy/dan-lan/fleet-dan-lan.json", hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
-  { repoPath: "tools/fleet-router/deploy/dan-lan/cloud.murakumo.inference.router.plist", hostPath: LAUNCH_AGENT },
+  { repoPath: "dan-fleet-supervisor.mts", hostPath: `${ROUTER_DIR}/dan-fleet-supervisor.mts` },
+  { repoPath: "router-service.mts", hostPath: `${ROUTER_DIR}/router-service.mts` },
+  { repoPath: "router.mts", hostPath: `${ROUTER_DIR}/router.mts` },
+  { repoPath: "kekkai-gate.mts", hostPath: `${ROUTER_DIR}/kekkai-gate.mts` },
+  { repoPath: "node-7735hs.mts", hostPath: `${ROUTER_DIR}/node-7735hs.mts` },
+  { repoPath: "deploy/dan-lan/fleet-dan-lan.json", hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
+  { repoPath: "deploy/dan-lan/cloud.murakumo.inference.router.plist", hostPath: LAUNCH_AGENT },
 ];
 
 /**
@@ -63,7 +63,9 @@ export interface DeadFile {
 
 /**
  * Dead code observed on dan-lan 2026-12-16 (no process runs it; launchd runs the
- * supervisor above). None has a byte copy in git (the repo forbids .mjs), so none
+ * supervisor above). None has a byte copy in git: they are .mjs (zero .sh/.mjs) and
+ * router-service.mjs* hardcode the LAN addresses that tunnels-dan-lan.json keeps out
+ * of git, and scrubbing them would change the bytes these sha256 values pin. So none
  * is removed from the host. Recorded here so a later removal can check bytes first.
  */
 export const deadFiles: readonly DeadFile[] = [

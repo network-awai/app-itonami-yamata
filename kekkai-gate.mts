@@ -1,5 +1,5 @@
 /**
- * Fail-closed Kekkai tailnet admission gate for kotoba-lang/murakumo fleet-router.
+ * Fail-closed Kekkai tailnet admission gate for the yamata fleet router.
  *
  * Implements the ADR 0004 / kekkai-tailnet.edn / kekkai.netmap.signed.v2 contract:
  *   - Parses kekkai-tailnet.edn (:nodes {"<id>" {:status "authorized" :key-expiry <sec>}})
