@@ -28,6 +28,7 @@
       "baseUrl": "http://127.0.0.1:18235",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "local",
       "healthPath": "/ready",
       "models": [
@@ -44,6 +45,7 @@
       "baseUrl": "http://127.0.0.1:18401",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -60,6 +62,7 @@
       "baseUrl": "http://127.0.0.1:18402",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -76,6 +79,7 @@
       "baseUrl": "http://127.0.0.1:18403",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -92,6 +96,7 @@
       "baseUrl": "http://127.0.0.1:18404",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -108,6 +113,7 @@
       "baseUrl": "http://127.0.0.1:18405",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -124,6 +130,7 @@
       "baseUrl": "http://127.0.0.1:18406",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [
@@ -140,6 +147,7 @@
       "baseUrl": "http://127.0.0.1:18407",
       "hardwareClass": "mac-mini-m4",
       "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
       "transport": "ssh-tunnel",
       "healthPath": "/ready",
       "models": [

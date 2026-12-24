@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { deployedFiles, planDeploy, repoSha256 } from "./deployed.mts";
 import {
   buildLlamaServerArgs,
   evaluate7735hsPreflight,
@@ -129,6 +130,25 @@ async function startMockBackend(opts: {
   };
 }
 
+it("validates the weights digest a node enrolled with", () => {
+  const peer: BackendPeerConfig = {
+    node: "levi", baseUrl: "http://127.0.0.1:1", hardwareClass: "mac-mini-m4", engine: "splash", transport: "local", models: ["m"], tier: "interactive", maxContext: 10, enabled: true,
+  };
+  assert.equal(validatePeerConfig({ ...peer, weightsSha256: "7".repeat(64) }).weightsSha256, "7".repeat(64));
+  assert.equal("weightsSha256" in validatePeerConfig(peer), false);
+  assert.throws(() => validatePeerConfig({ ...peer, weightsSha256: "7777" }), /64 lowercase hex/);
+});
+
+it("a deploy plan holds only changed files and is void when the host changes", () => {
+  const same = new Map(deployedFiles.map((f) => [f.hostPath, repoSha256(f.repoPath)]));
+  assert.deepEqual(planDeploy(same).plan.files, []);
+  const router = deployedFiles.find((f) => f.repoPath === "router.mts")!;
+  const a = planDeploy(new Map([...same, [router.hostPath, "a".repeat(64)]]));
+  const b = planDeploy(new Map([...same, [router.hostPath, "b".repeat(64)]]));
+  assert.deepEqual(a.plan.files.map((f) => f.repoPath), ["router.mts"]);
+  assert.notEqual(a.digest, b.digest);
+});
+
 describe("node ID and topology config validation", () => {
   it("accepts digit-prefixed and alpha-prefixed node IDs and rejects invalid IDs", () => {
     for (const valid of ["7735hs-609d34", "7735hs-mq-220", "dan", "benjamin", "0", "a-1-2-3"]) {
@@ -236,6 +256,7 @@ describe("heterogeneous fleet router integration", () => {
 
     const macMini = await startMockBackend({
       node: "benjamin",
+        weightsSha256: "7".repeat(64),
       healthPath: "/ready",
       healthBody: () => ({ status: 200, body: { ok: true, ready: true } }),
     });
@@ -258,6 +279,7 @@ describe("heterogeneous fleet router integration", () => {
     const peers: BackendPeerConfig[] = [
       {
         node: "benjamin",
+        weightsSha256: "7".repeat(64),
         baseUrl: macMini.url,
         hardwareClass: "mac-mini-m4",
         engine: "splash",
@@ -386,6 +408,7 @@ describe("heterogeneous fleet router integration", () => {
       assert.equal(r1.status, 200);
       assert.equal(r1.headers.get("x-murakumo-node"), "benjamin");
       assert.equal(r1.headers.get("x-murakumo-hardware-class"), "mac-mini-m4");
+      assert.equal(r1.headers.get("x-murakumo-weights-sha256"), "7".repeat(64));
 
       const r2 = await fetch(`${url}/v1/responses`, {
         method: "POST",

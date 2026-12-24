@@ -19,7 +19,7 @@ sees its lane.
 | `node-7735hs.mts` | AMD Ryzen 7 7735HS node profile and preflight |
 | `telemetry-sync.mts` | Signed node usage reports -> fleet-node telemetry OSDK action (ADR 0054 C2) |
 | `dan-fleet-supervisor.mts` | launchd entry point on dan-lan: SSH forwards to the peers, then the router |
-| `deployed.mts` | Repo path -> host path map, sha256 check, dead-file record |
+| `deployed.mts` | Deploy with rollback, repo path -> host path map, sha256 check, dead-file record |
 | `deploy/dan-lan/` | Router config and LaunchAgent as deployed, plus the tunnel table's shape |
 | `deploy/fleet-mixed-example.json`, `deploy/profiles/7735hs-node-profile.json` | Mixed-fleet example and 7735HS profile (test fixtures) |
 | `orca-gateway/` | Orca loopback gateway on 21mbp (`127.0.0.1:18236`), the router's client adapter |
@@ -34,9 +34,16 @@ The router, gate, node profile, supervisor and telemetry bridge came from
 ## Deploy and check (dan-lan)
 
 Everything under `deployedFiles` in `deployed.mts` is copied byte-for-byte from
-`main` to `dan-lan:~/Library/Application Support/MurakumoInference/router/`.
-Keep the previous files in `backups-pre-*/` on the host before you copy, restart
-with `launchctl kickstart -k gui/<uid>/network.awai.yamata.router`, then:
+`main` to `dan-lan:~/Library/Application Support/MurakumoInference/router/`:
+
+```
+node deployed.mts deploy            # lists what differs and prints the plan digest
+node deployed.mts deploy <digest>   # backup, copy, restart, wait for the same number of ready lanes
+```
+
+The second form runs only the plan you saw. If a lane does not come back within 30
+seconds it restores the backup (`backups-pre-<digest>/`) and restarts. A changed
+LaunchAgent is refused; use `switch-label`. Check any time with:
 
 ```
 node deployed.mts verify   # read-only sha256 comparison over ssh
