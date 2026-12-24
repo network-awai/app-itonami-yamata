@@ -11,7 +11,8 @@
  *   - Prefix-cache affinity routing (prompt_cache_key, system/developer prefix, tool names)
  *   - Silence-bounded limits (streamIdleMs, streamTotalMs, replyTotalMs)
  *   - 503 no_ready_capacity with retry-after: 5
- *   - Response headers x-murakumo-node and x-murakumo-hardware-class
+ *   - Response headers x-murakumo-node and x-murakumo-hardware-class, and
+ *     x-murakumo-weights-sha256 when the node enrolled the digest of its weights
  *   - Router-owned names x-yamata-prefix-key / x-yamata-prefix-affinity; the old
  *     x-murakumo-* names are accepted and sent during the window (names.mts)
  */
@@ -59,6 +60,8 @@ export interface BackendPeerConfig {
   maxConcurrent?: number;
   laneName?: string;
   kind?: "text" | "image";
+  /** Digest of the weights the node enrolled with; sent as `x-murakumo-weights-sha256`. */
+  weightsSha256?: string;
 }
 
 export interface FleetRouterLimits {
@@ -251,7 +254,12 @@ export function validatePeerConfig(peer: BackendPeerConfig): ResolvedPeerConfig 
     throw new Error(`healthPath must start with "/" for node "${peer.node}", got "${healthPath}"`);
   }
 
+  if (peer.weightsSha256 !== undefined && !/^[0-9a-f]{64}$/.test(peer.weightsSha256)) {
+    throw new Error(`weightsSha256 must be 64 lowercase hex digits for node "${peer.node}"`);
+  }
+
   return {
+    ...(peer.weightsSha256 ? { weightsSha256: peer.weightsSha256 } : {}),
     node: peer.node,
     baseUrl: peer.baseUrl.replace(/\/+$/, ""),
     hardwareClass: peer.hardwareClass,
@@ -943,6 +951,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       "x-murakumo-hardware-class": chosen.config.hardwareClass,
       "x-murakumo-engine": chosen.config.engine,
       "x-murakumo-tier": chosen.config.tier,
+      ...(chosen.config.weightsSha256 ? { "x-murakumo-weights-sha256": chosen.config.weightsSha256 } : {}),
       ...bothHeaders(ROUTER_RESPONSE_HEADERS.prefixAffinity, affinityStatus),
       "x-murakumo-kekkai-gate": kekkaiTracker.isEnabled() ? "authorized" : "disabled",
       "cache-control": "no-store",

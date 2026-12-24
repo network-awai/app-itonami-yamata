@@ -3,6 +3,8 @@
  *
  *   node deployed.mts manifest      # repo sha256 of every deployed file
  *   node deployed.mts verify        # ssh dan-lan, compare sha256 (read-only)
+ *   node deployed.mts deploy        # VALIDATE_ONLY: lists the files that differ and the plan digest
+ *   node deployed.mts deploy <digest>  # backs up, copies those files, restarts, probes; restores the backup on failure
  *   node deployed.mts switch-label  # load network.awai.yamata.router in place of the old label
  *   node deployed.mts legacy        # old router names seen in the router log (read-only)
  *
@@ -18,6 +20,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sshRoutes, type SshRoute } from "./orca-gateway/ssh-route.mts";
 import { LAUNCH_AGENT_LABEL, LEGACY_LAUNCH_AGENT_LABEL, summarizeLegacyLog, WINDOW_OPENED } from "./names.mts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -106,8 +109,34 @@ export function repoSha256(repoPath: string): string {
   return createHash("sha256").update(readFileSync(join(repoRoot, repoPath))).digest("hex");
 }
 
+let route: SshRoute | undefined;
+/** The first route that answers: the Lab LAN, or through the jump host when this Mac is elsewhere. */
+function hostRoute(): SshRoute {
+  if (route) return route;
+  for (const r of sshRoutes(HOST)) {
+    try {
+      execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ...r.args, "true"], { stdio: "ignore" });
+      return (route = r);
+    } catch {}
+  }
+  throw new Error(`${HOST} cannot be reached on any route`);
+}
+
 function ssh(...args: string[]): string {
-  return execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, ...args], { encoding: "utf8" });
+  return execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ...hostRoute().args, ...args], { encoding: "utf8" });
+}
+
+export interface DeployPlan {
+  readonly host: string;
+  readonly files: readonly { readonly repoPath: string; readonly from: string; readonly to: string }[];
+}
+/** Files whose host copy differs from git. `from` is part of the plan, so a host changed in between voids it. */
+export function planDeploy(hostSha: ReadonlyMap<string, string>, repoSha: (repoPath: string) => string = repoSha256): { readonly plan: DeployPlan; readonly digest: string } {
+  const files = deployedFiles
+    .map((f) => ({ repoPath: f.repoPath, from: hostSha.get(f.hostPath) ?? "missing", to: repoSha(f.repoPath) }))
+    .filter((f) => f.from !== f.to);
+  const plan = { host: HOST, files };
+  return { plan, digest: createHash("sha256").update(JSON.stringify(plan)).digest("hex") };
 }
 
 function sshOk(...args: string[]): boolean {
@@ -156,6 +185,56 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     const legacyOk = legacy === legacyLaunchAgent.sha256;
     console.log(`${legacyOk ? "rollback" : "MISMATCH"} ${legacyLaunchAgent.sha256} ${legacyOk ? "" : `host=${legacy} `}${LEGACY_LAUNCH_AGENT_LABEL}.plist (not loaded)`);
     process.exit(bad || !legacyOk ? 1 : 0);
+  } else if (cmd === "deploy") {
+    const { plan, digest } = planDeploy(hostSha256(deployedFiles.map((f) => f.hostPath)));
+    if (plan.files.length === 0) {
+      console.log("nothing to deploy: the host equals git");
+      process.exit(0);
+    }
+    if (process.argv[3] !== digest) {
+      console.log(JSON.stringify({ mode: "VALIDATE_ONLY", plan, digest }, null, 2));
+      process.exit(process.argv[3] ? 1 : 0);
+    }
+    if (plan.files.some((f) => f.repoPath.endsWith(".plist"))) throw new Error("a changed LaunchAgent is not deployed by this command");
+    const readyLanes = (): number => {
+      try {
+        // The host reads its own token into curl's stdin: it is in no argument list and does not come here.
+        const body = JSON.parse(ssh(`printf 'header = "authorization: Bearer %s"' "$(cat '${ROUTER_DIR}/origin-token')" | curl -s -m 5 -K - http://127.0.0.1:${ROUTER_PORT}/health`)) as { peers?: Record<string, { lanes: Record<string, { ready: boolean }> }> };
+        return Object.values(body.peers ?? {}).filter((p) => Object.values(p.lanes).some((l) => l.ready)).length;
+      } catch {
+        return 0;
+      }
+    };
+    const service = `gui/${ssh("id", "-u").trim()}/${LAUNCH_AGENT_LABEL}`;
+    const restart = async (want: number): Promise<number> => {
+      ssh("launchctl", "kickstart", "-k", service);
+      let lanes = 0;
+      for (let i = 0; i < 30 && lanes < want; i++) {
+        await sleep(1000);
+        lanes = readyLanes();
+      }
+      return lanes;
+    };
+    const before = readyLanes();
+    if (before === 0) throw new Error("the running router reports no ready lane; not deploying onto a broken host");
+    const files = deployedFiles.filter((f) => plan.files.some((p) => p.repoPath === f.repoPath));
+    const backup = `${ROUTER_DIR}/backups-pre-${digest.slice(0, 12)}`;
+    ssh("mkdir", "-p", `'${backup}'`);
+    for (const f of files) ssh("cp", "-p", `'${f.hostPath}'`, `'${backup}/'`);
+    let lanes = 0;
+    try {
+      for (const f of files) {
+        execFileSync("ssh", ["-o", "BatchMode=yes", ...hostRoute().args, `cat > '${f.hostPath}.new' && mv '${f.hostPath}.new' '${f.hostPath}'`], { input: readFileSync(join(repoRoot, f.repoPath)) });
+      }
+      if (planDeploy(hostSha256(deployedFiles.map((f) => f.hostPath))).plan.files.length) throw new Error("the host does not equal git after the copy");
+      lanes = await restart(before);
+      if (lanes < before) throw new Error(`only ${lanes} of ${before} lanes came back`);
+    } catch (e) {
+      for (const f of files) ssh("cp", "-p", `'${backup}/${f.hostPath.split("/").at(-1)}'`, `'${f.hostPath}'`);
+      console.error(`${(e as Error).message}; the backup is restored, ${await restart(before)} of ${before} lanes ready`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ mode: "VALIDATE_AND_EXECUTE", digest, files: plan.files.map((f) => f.repoPath), lanesBefore: before, lanesAfter: lanes, backup: backup.split("/").at(-1) }, null, 2));
   } else if (cmd === "switch-label") {
     const uid = ssh("id", "-u").trim();
     const domain = `gui/${uid}`;
@@ -184,7 +263,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     const summary = summarizeLegacyLog(text, born > WINDOW_OPENED ? born : WINDOW_OPENED);
     console.log(JSON.stringify({ host: HOST, log: "service.stdout.log", windowOpened: WINDOW_OPENED, ...summary }, null, 2));
   } else {
-    console.error("usage: deployed.mts manifest|verify|switch-label|legacy");
+    console.error("usage: deployed.mts manifest|verify|deploy [digest]|switch-label|legacy");
     process.exit(2);
   }
 }
