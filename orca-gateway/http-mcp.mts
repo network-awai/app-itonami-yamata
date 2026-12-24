@@ -33,6 +33,7 @@ import {
   readEnv,
   readHeader,
 } from "./names.mts";
+import { DEFAULT_SSH_JUMP, SshRouteSelector, sshRoutes } from "./ssh-route.mts";
 
 const HOST = readEnv(process.env, GATEWAY_ENV.mcpHost) || "127.0.0.1";
 const PORT = Number(readEnv(process.env, GATEWAY_ENV.mcpPort) || 18236);
@@ -44,6 +45,7 @@ const DEFAULT_MODEL = readEnv(process.env, GATEWAY_ENV.qwen4Model) || "qwen4-35b
 const ALLOW_CLOSED_FALLBACK = (readEnv(process.env, GATEWAY_ENV.qwen4ClosedFallback) ?? "1") !== "0";
 const PREFER_LOCAL = (readEnv(process.env, GATEWAY_ENV.qwen4PreferLocal) ?? "1") !== "0";
 const DAN_SSH_HOST = readEnv(process.env, GATEWAY_ENV.danSshHost) || "dan-lan";
+const sshRoute = new SshRouteSelector(sshRoutes(DAN_SSH_HOST, readEnv(process.env, GATEWAY_ENV.danSshJump) || DEFAULT_SSH_JUMP));
 const DAN_TOKEN_PATH = "/Users/node/Library/Application Support/MurakumoInference/router/origin-token";
 const MAX_CONCURRENT = Math.max(1, Number(readEnv(process.env, GATEWAY_ENV.maxConcurrent) || 3));
 const MAX_QUEUE = Math.max(4, Number(readEnv(process.env, GATEWAY_ENV.maxQueue) || 64));
@@ -221,6 +223,7 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 // ---------------------------------------------------------------------------
 let tunnelChild: ChildProcess | null = null;
 let tunnelUp = false;
+let tunnelWasReady = false; // this ssh process answered /health at least once
 let tunnelBackoffMs = 1_000;
 let tunnelRestartTimer: ReturnType<typeof setTimeout> | null = null;
 let shuttingDown = false;
@@ -230,7 +233,27 @@ let tokenFetchInFlight: Promise<string> | null = null;
 function fetchDanTokenIntoRam(forceRefresh = false): Promise<string> {
   if (danOriginTokenRam && !forceRefresh) return Promise.resolve(danOriginTokenRam);
   if (tokenFetchInFlight && !forceRefresh) return tokenFetchInFlight;
-  tokenFetchInFlight = new Promise<string>((resolve, reject) => {
+  const inFlight = (async () => {
+    let lastError: unknown;
+    for (const route of sshRoute.inOrder) {
+      try {
+        return (danOriginTokenRam = await readDanToken(route.args));
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError;
+  })();
+  tokenFetchInFlight = inFlight;
+  const clear = () => {
+    if (tokenFetchInFlight === inFlight) tokenFetchInFlight = null;
+  };
+  inFlight.then(clear, clear);
+  return inFlight;
+}
+
+function readDanToken(routeArgs: readonly string[]): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     execFile(
       "/usr/bin/ssh",
       [
@@ -238,12 +261,11 @@ function fetchDanTokenIntoRam(forceRefresh = false): Promise<string> {
         "BatchMode=yes",
         "-o",
         "ConnectTimeout=5",
-        DAN_SSH_HOST,
+        ...routeArgs,
         `tr -d '\\r\\n' < "${DAN_TOKEN_PATH}"`,
       ],
       { timeout: 45_000, maxBuffer: 4096 },
       (err, stdout) => {
-        tokenFetchInFlight = null;
         if (err) {
           reject(new Error(`Failed to fetch dan-lan token: ${err.message}`));
           return;
@@ -253,12 +275,15 @@ function fetchDanTokenIntoRam(forceRefresh = false): Promise<string> {
           reject(new Error("dan-lan origin token missing or too short"));
           return;
         }
-        danOriginTokenRam = tok;
         resolve(tok);
       },
     );
   });
-  return tokenFetchInFlight;
+}
+
+function setTunnelHealth(ok: boolean) {
+  tunnelUp = ok;
+  if (ok) tunnelWasReady = true;
 }
 
 async function probeTunnelHealth(timeoutMs = 3_000): Promise<boolean> {
@@ -277,12 +302,12 @@ async function probeTunnelHealth(timeoutMs = 3_000): Promise<boolean> {
       });
       const ok = retry.ok;
       await retry.body?.cancel().catch(() => {});
-      tunnelUp = ok;
+      setTunnelHealth(ok);
       return ok;
     }
     const ok = res.ok;
     await res.body?.cancel().catch(() => {});
-    tunnelUp = ok;
+    setTunnelHealth(ok);
     return ok;
   } catch {
     tunnelUp = false;
@@ -303,6 +328,8 @@ function startTunnel() {
   if (shuttingDown || !ALLOW_CLOSED_FALLBACK) return;
   if (tunnelChild && !tunnelChild.killed && tunnelChild.exitCode === null) return;
 
+  const route = sshRoute.current;
+  tunnelWasReady = false;
   const child = spawn(
     "/usr/bin/ssh",
     [
@@ -321,7 +348,7 @@ function startTunnel() {
       "TCPKeepAlive=yes",
       "-L",
       `127.0.0.1:${TUNNEL_PORT}:127.0.0.1:18230`,
-      DAN_SSH_HOST,
+      ...route.args,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
@@ -339,7 +366,7 @@ function startTunnel() {
         probeTunnelHealth(5_000).then((ok) => {
           if (ok) {
             tunnelBackoffMs = 1_000;
-            console.log(JSON.stringify({ event: "dan_tunnel_ready", tunnel_port: TUNNEL_PORT }));
+            console.log(JSON.stringify({ event: "dan_tunnel_ready", tunnel_port: TUNNEL_PORT, ssh_route: route.name }));
           }
         });
       }
@@ -349,6 +376,7 @@ function startTunnel() {
   const onStop = (reason: string) => {
     if (tunnelChild !== child) return;
     tunnelChild = null;
+    const next = sshRoute.tunnelStopped(tunnelWasReady);
     tunnelUp = false;
     if (shuttingDown) return;
     metrics.tunnelReconnects++;
@@ -356,6 +384,8 @@ function startTunnel() {
       JSON.stringify({
         event: "dan_tunnel_down",
         reason,
+        ssh_route: route.name,
+        next_ssh_route: next.name,
         backoff_ms: tunnelBackoffMs,
         stderr: stderrTail.trim(),
       }),
@@ -973,6 +1003,7 @@ function getGatewayHealthSnapshot() {
     legacy_names: legacyNameCounts(),
     tunnel: {
       up: tunnelUp,
+      ssh_route: sshRoute.current.name,
       port: TUNNEL_PORT,
       reconnects: metrics.tunnelReconnects,
     },

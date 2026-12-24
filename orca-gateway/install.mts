@@ -41,10 +41,30 @@ export const PORT = 18236;
 export const LEGACY_PLIST_SHA256 = "6d343b3dab06357fa3dbcd967f5babef6062a50523370c916fd189e638b19b8a";
 
 /** Files the gateway deploys, by name; all go to ~/.orca/tools/murakumo-qwen4-mcp/. */
-export const gatewayFiles: readonly string[] = ["http-mcp.mts", "names.mts", "server.mts", "call.mts", "fleet-expect.mts", "verify-stability.mts"];
+export const gatewayFiles: readonly string[] = ["http-mcp.mts", "names.mts", "ssh-route.mts", "server.mts", "call.mts", "fleet-expect.mts", "verify-stability.mts"];
 
 /** The files launchd runs; a change here needs a restart. */
-export const runningFiles: ReadonlySet<string> = new Set(["http-mcp.mts", "names.mts", PLIST_TEMPLATE]);
+export const runningFiles: ReadonlySet<string> = new Set(["http-mcp.mts", "names.mts", "ssh-route.mts", PLIST_TEMPLATE]);
+
+/**
+ * The label to restart, from the labels launchd has loaded. While the old label
+ * still runs the gateway, install must not write the new plist: both have
+ * RunAtLoad and bind :18236, so the next login would start two agents.
+ */
+export function activeLabel(isLoaded: (label: string) => boolean): string {
+  return !isLoaded(LABEL) && isLoaded(LEGACY_LAUNCH_AGENT_LABEL) ? LEGACY_LAUNCH_AGENT_LABEL : LABEL;
+}
+
+const launchdDomain = `gui/${process.getuid?.() ?? 0}`;
+
+function launchdLoaded(label: string): boolean {
+  try {
+    execFileSync("launchctl", ["print", `${launchdDomain}/${label}`], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function sha256(bytes: Buffer | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -79,7 +99,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const list = targets(home);
   if (cmd === "verify") {
     let bad = 0;
+    const active = activeLabel(launchdLoaded);
+    console.log(`active   ${active}`);
     for (const t of list) {
+      if (t.name === PLIST_TEMPLATE && active !== LABEL) {
+        console.log(`skipped  ${t.name} (${active} is loaded; switch-label changes that)`);
+        continue;
+      }
       const want = sha256(t.source);
       const got = deployedSha(t.dest);
       if (got !== want) bad += 1;
@@ -87,11 +113,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     }
     const legacy = deployedSha(join(home, "Library", "LaunchAgents", `${LEGACY_LAUNCH_AGENT_LABEL}.plist`));
     const legacyOk = legacy === LEGACY_PLIST_SHA256;
-    console.log(`${legacyOk ? "rollback" : "MISMATCH"} ${LEGACY_PLIST_SHA256} ${LEGACY_LAUNCH_AGENT_LABEL}.plist (not loaded)${legacyOk ? "" : ` deployed=${legacy}`}`);
+    console.log(`${legacyOk ? "rollback" : "MISMATCH"} ${LEGACY_PLIST_SHA256} ${LEGACY_LAUNCH_AGENT_LABEL}.plist ${active === LABEL ? "(not loaded)" : "(loaded)"}${legacyOk ? "" : ` deployed=${legacy}`}`);
     process.exit(bad || !legacyOk ? 1 : 0);
   } else if (cmd === "install") {
     let needsRestart = false;
+    const active = activeLabel(launchdLoaded);
     for (const t of list) {
+      if (t.name === PLIST_TEMPLATE && active !== LABEL) continue;
       const want = sha256(t.source);
       const got = deployedSha(t.dest);
       if (got === want) {
@@ -110,23 +138,15 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       if (runningFiles.has(t.name)) needsRestart = true;
     }
     if (needsRestart && process.argv.includes("--restart")) {
-      const uid = process.getuid?.() ?? 0;
-      execFileSync("launchctl", ["kickstart", "-k", `gui/${uid}/${LABEL}`], { stdio: "inherit" });
-      console.log(`restarted ${LABEL}`);
+      execFileSync("launchctl", ["kickstart", "-k", `${launchdDomain}/${active}`], { stdio: "inherit" });
+      console.log(`restarted ${active}`);
     } else if (needsRestart) {
-      console.log(`restart needed: launchctl kickstart -k gui/$(id -u)/${LABEL}`);
+      console.log(`restart needed: launchctl kickstart -k gui/$(id -u)/${active}`);
     }
   } else if (cmd === "switch-label") {
-    const domain = `gui/${process.getuid?.() ?? 0}`;
+    const domain = launchdDomain;
+    const loaded = launchdLoaded;
     const plistDir = join(home, "Library", "LaunchAgents");
-    const loaded = (label: string): boolean => {
-      try {
-        execFileSync("launchctl", ["print", `${domain}/${label}`], { stdio: "ignore" });
-        return true;
-      } catch {
-        return false;
-      }
-    };
     const healthy = async (seconds: number): Promise<boolean> => {
       for (let i = 0; i < seconds; i++) {
         try {
@@ -142,6 +162,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       console.log(`already loaded ${LABEL}; nothing to switch`);
       process.exit(0);
     }
+    const plist = list.find((t) => t.name === PLIST_TEMPLATE)!;
+    if (deployedSha(plist.dest) !== sha256(plist.source)) writeFileSync(plist.dest, plist.source, { mode: 0o755 });
     const t0 = Date.now();
     if (loaded(LEGACY_LAUNCH_AGENT_LABEL)) execFileSync("launchctl", ["bootout", `${domain}/${LEGACY_LAUNCH_AGENT_LABEL}`]);
     execFileSync("launchctl", ["bootstrap", domain, join(plistDir, `${LABEL}.plist`)]);
