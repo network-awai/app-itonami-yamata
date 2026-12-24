@@ -5,6 +5,11 @@ The loopback gateway on 21mbp that Orca bots call: `http://127.0.0.1:18236`
 It sends requests to the dan-lan fleet router through an ssh forward
 (`127.0.0.1:18237 -> dan-lan:18230`) and falls back to `https://api.murakumo.cloud/v1`.
 
+The forward has two ssh routes (`ssh-route.mts`): direct on the Lab LAN, and through
+the jump host `gad` (`ssh -J`) when the direct route does not connect, for example
+while the Mac is on another network. `YAMATA_DAN_SSH_JUMP` names another jump host,
+`none` turns the second route off. `/health` shows the route as `tunnel.ssh_route`.
+
 This directory is the source of truth. The deployed copy in
 `~/.orca/tools/murakumo-qwen4-mcp/` and the LaunchAgent
 `~/Library/LaunchAgents/network.awai.yamata.orca-gateway.plist` must equal it by sha256.
@@ -13,6 +18,7 @@ This directory is the source of truth. The deployed copy in
 | --- | --- |
 | `http-mcp.mts` | The gateway launchd runs (v2.1.0) |
 | `names.mts` | Gateway wire names, old/new, for the dual-name window (see the top README) |
+| `ssh-route.mts` | The ssh routes to the router host and the order they are tried in |
 | `server.mts` | stdio MCP variant |
 | `call.mts` | CLI client |
 | `verify-stability.mts` | Live stability check against a running gateway (read-only on the fleet) |
@@ -20,6 +26,7 @@ This directory is the source of truth. The deployed copy in
 | `network.awai.yamata.orca-gateway.plist.template` | LaunchAgent; `__HOME__` is filled in on install |
 | `install.mts` | `verify` (read-only sha256), `install [--restart]` with a rollback copy, `switch-label`, `legacy` |
 | `gateway.test.mts` | Secret/port checks and a process test against a stub upstream (no egress) |
+| `ssh-route.test.mts` | Route order, option-injection refusal, restart label |
 | `fleet-expect.test.mts` | Readiness rule on 3- and 8-node fleets |
 
 ```
