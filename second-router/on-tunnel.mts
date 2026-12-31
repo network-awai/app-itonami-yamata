@@ -24,7 +24,8 @@ export async function onTunnel(step: "look" | "start" | "stop", p: TunnelPlace):
   const look = async (): Promise<TunnelLook> => ({ token: existsSync(token), router: loaded(p.router), loaded: loaded(p.label), files: ours.filter((f) => existsSync(f)).map((f) => f.split("/").at(-1)!), connections: await connections() });
   const stop = async (): Promise<void> => {
     launchctl("bootout", `${domain}/${p.label}`); for (let i = 0; i < 40 && loaded(p.label); i++) await wait(500);
-    if (loaded(p.label)) throw new Error("NOT-BACK: the tunnel still runs"); for (const f of ours) { rmSync(f, { force: true }); rmSync(`${f}.new`, { force: true }); }
+    // launchd that gives no answer looks like "not there", so cloudflared itself is asked too.
+    if (loaded(p.label) || await connections()) throw new Error("NOT-BACK: the tunnel still runs"); for (const f of ours) { rmSync(f, { force: true }); rmSync(`${f}.new`, { force: true }); }
   };
   if (step === "look") return look();
   if (step === "stop") { await stop(); return look(); }

@@ -57,11 +57,13 @@ export const REAL: World = {
     token: () => tokenIn(execFileSync("/opt/homebrew/bin/wrangler", ["auth", "token", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, env: WRANGLER_ENV })),
   },
 };
+/** Neither may run while the keys are made or taken back: cloudflared would go on without its token, and Cloudflare keeps a tunnel that is connected. */
+export const TUNNEL_LABEL = "network.awai.yamata.tunnel", LABELS = [LAUNCH_AGENT_LABEL, TUNNEL_LABEL];
 /** Only what this program puts there. The router's own files are the business of deployed.mts. */
 export const NAMES = ["ssh-key", "ssh-key.pub", "origin-token", "known_hosts", filesOf("levi-lan").tunnels, "door.json", "kekkai-netmap.signed.v2.json", "cloudflare-tunnel-token"];
 const here = dirname(fileURLToPath(import.meta.url)), say = (s: string): void => { console.log(s); }, words = (e: unknown): string => (e instanceof Error ? e.message.split("\n")[0]! : "failed");
 const REASONS: readonly [RegExp, string][] = [
-  [/^half there/, "前に途中で止まったものが残っています。同じ行の最後に back を付けて片付けてから、もう一度実行してください。"], [/^in use/, "2 つ目のルーターがもう使われています。先に担当が止める必要があります。"], [/router (still )?runs there/, "levi でルーターが動いています。先に担当が止める必要があります。"],
+  [/^half there/, "前に途中で止まったものが残っています。同じ行の最後に back を付けて片付けてから、もう一度実行してください。"], [/^in use/, "2 つ目のルーターがもう使われています。先に担当が止める必要があります。"], [/tunnel (still )?runs there/, "levi でルーターかトンネルが動いています。先に担当が止める必要があります。"],
   [/^socket files: /, "levi の鍵が、gad で許していないところ（ソケットファイル）にも届きました。担当が gad の設定を直す必要があります。"],
   [/^refused: /, "levi の新しい鍵で入れない機械がありました。"], [/^cloudflare sign-in/, "この Mac の Cloudflare のログインが切れています。wrangler login を実行してから、もう一度お試しください。"], [/^cloudflare/, "Cloudflare が受け付けませんでした。"], [/no way to|no answer/, "相手の機械につながりませんでした。"],
 ];
@@ -75,7 +77,7 @@ export async function wayTo(ways: readonly Way[]): Promise<Way> {
 export async function main(command: string, w: World): Promise<number> {
   const program = readFileSync(join(here, "on-machine.mts"), "utf8"), all = [...w.others, "gad"], ways = new Map<string, Promise<Way>>(), { cloudflare: cf } = w;
   const on = async (m: string, ask: Ask): Promise<any> => {
-    try { let way = ways.get(m); if (!way) ways.set(m, way = wayTo(w.ways(m))); return await send(await way, w.node(m), program, `onMachine(${JSON.stringify(ask)}, ${JSON.stringify(w.place(m))})`, 90_000); }
+    try { let way = ways.get(m); if (!way) { ways.set(m, way = wayTo(w.ways(m))); way.catch(() => ways.delete(m)); } return await send(await way, w.node(m), program, `onMachine(${JSON.stringify(ask)}, ${JSON.stringify(w.place(m))})`, 90_000); }
     catch (e) { throw new Error(`${words(e)} (${m})`); }
   };
   let token = "", account = "";
@@ -97,7 +99,7 @@ export async function main(command: string, w: World): Promise<number> {
     const service = services.find((s) => s.name === cf.name)?.service_id ?? null;
     return { tunnel: tunnels.find((t) => t.name === cf.name)?.id ?? null, service, secret: secrets.some((s) => s.name === cf.secret), bound: service !== null && settings.bindings.some((b) => b.service_id === service) };
   };
-  const factsOf = (m: string): Promise<Facts> => on(m, { step: "facts", mark: w.mark, ...(m === w.second ? { dir: w.dir, label: LAUNCH_AGENT_LABEL } : {}) });
+  const factsOf = (m: string): Promise<Facts> => on(m, { step: "facts", mark: w.mark, ...(m === w.second ? { dir: w.dir, labels: LABELS } : {}) });
 
   /** Every part by itself and in any state: what is not there is fine. The ways in from outside go first. */
   const takeBack = async (): Promise<string[]> => {
@@ -108,7 +110,7 @@ export async function main(command: string, w: World): Promise<number> {
     });
     // Read once more: a step whose answer was lost may have been late.
     await Promise.all(all.map((m) => part(m, async () => { await on(m, { step: "forget", mark: w.mark }); if ((await factsOf(m)).admitted) throw new Error("the line is still there"); })));
-    await part(w.second, () => on(w.second, { step: "remove", dir: w.dir, label: LAUNCH_AGENT_LABEL, names: NAMES }));
+    await part(w.second, () => on(w.second, { step: "remove", dir: w.dir, labels: LABELS, names: NAMES }));
     return bad;
   };
 
@@ -119,23 +121,23 @@ export async function main(command: string, w: World): Promise<number> {
     say("準備を確かめています。1 分ほどかかります…");
     if (command === "back") {
       // A levi that is lost, or a sign-in that has ended, does not keep the key alive elsewhere: the rest goes, and what is open is named.
-      const [levi, c] = await Promise.allSettled([factsOf(w.second), online()]); if (levi.status === "fulfilled" && levi.value.loaded) throw new Error("the router still runs there"); if (c.status === "fulfilled" && c.value.bound) throw new Error("in use: the API is bound to it");
+      const [levi, c] = await Promise.allSettled([factsOf(w.second), online()]); if (levi.status === "fulfilled" && levi.value.loaded.length) throw new Error("the router or its tunnel still runs there"); if (c.status === "fulfilled" && c.value.bound) throw new Error("in use: the API is bound to it");
       const bad = await takeBack(); if (bad.length) { say(`\n取り消しきれなかった所があります。ほかは取り消しました。もう一度、同じ行を実行してください。\n（${bad.join(" / ")}）`); for (const why of new Set(bad.map((b) => REASONS.find(([p]) => p.test(b.slice(b.indexOf(": ") + 2)))?.[1]))) if (why) say(`理由: ${why}`); return 2; }
       say("\n取り消しました。levi の鍵はもう使えません。\n今のルーター（dan）はそのままです。"); return 0;
     }
     const [levi, c, share, ...others] = await Promise.all([factsOf(w.second), online(), on(w.first, { step: "share", dir: w.dir }) as Promise<{ door: unknown; list: string }>, ...all.map(factsOf)]);
     const mine = levi.names.filter((n) => NAMES.includes(n)), parts = [mine.length === NAMES.length, others.every((o) => o.admitted), c.tunnel !== null, c.service !== null, c.secret], none = mine.length === 0 && !others.some((o) => o.admitted) && !c.tunnel && !c.service && !c.secret;
     if (command === "look") {
-      say(`\nlevi の鍵とファイル: ${mine.length} / ${NAMES.length}\nlevi の鍵を受け入れる機械: ${others.filter((o) => o.admitted).length} / ${all.length}（${all.length} 台とも、つながります）\nCloudflare のトンネル: ${c.tunnel ? "あります" : "まだありません"}\nCloudflare の接続: ${c.service ? "あります" : "まだありません"}\nAPI の合言葉: ${c.secret ? "あります" : "まだありません"}\nlevi のルーター: ${levi.loaded ? "動いています" : "動いていません"}\n\n何も変えていません。`); return 0;
+      say(`\nlevi の鍵とファイル: ${mine.length} / ${NAMES.length}\nlevi の鍵を受け入れる機械: ${others.filter((o) => o.admitted).length} / ${all.length}（${all.length} 台とも、つながります）\nCloudflare のトンネル: ${c.tunnel ? "あります" : "まだありません"}\nCloudflare の接続: ${c.service ? "あります" : "まだありません"}\nAPI の合言葉: ${c.secret ? "あります" : "まだありません"}\nlevi のルーター: ${levi.loaded.includes(LAUNCH_AGENT_LABEL) ? "動いています" : "動いていません"}\nlevi のトンネル: ${levi.loaded.includes(TUNNEL_LABEL) ? "動いています" : "動いていません"}\n\n何も変えていません。`); return 0;
     }
     if (parts.every(Boolean)) { say(`\nもう済んでいます。何も変えていません。\n担当に渡す番号: ${c.service}`); return 0; }
-    if (levi.loaded) throw new Error("the router runs there already"); if (!none) throw new Error("half there");
+    if (levi.loaded.length) throw new Error("the router or its tunnel runs there already"); if (!none) throw new Error("half there");
     const door = parseDoor(JSON.stringify(share.door)); if (!door.offer) throw new Error("the first router offers no door to gad");
     const address = Object.fromEntries([...w.others, w.second].map((m) => [m, w.address(m)])), gadAt = door.offer.host, password = randomBytes(32).toString("hex");
     const table = parseTunnels(readFileSync(join(here, "../deploy/levi-lan/tunnels-levi-lan.example.json"), "utf8")).map((t) => ({ ...t, host: address[t.node]! })); if (table.some((t) => !t.host) || table.length !== w.others.length) throw new Error("the machines differ from the tunnel table");
     const known = [...w.others.map((m, i) => `${address[m]} ${others[i]!.hostKey}`), `${gadAt} ${others.at(-1)!.hostKey}`].join("\n");
     go(); began = true; say("1/4 levi に鍵を作っています…");
-    const { publicKey } = await on(w.second, { step: "prepare", dir: w.dir, label: LAUNCH_AGENT_LABEL, mark: w.mark, files: { "origin-token": password, known_hosts: `${known}\n`, [filesOf("levi-lan").tunnels]: `${JSON.stringify(table, null, 2)}\n`, "door.json": `${JSON.stringify({ ...door, offer: { ...door.offer, port: w.gadPort } }, null, 2)}\n`, "kekkai-netmap.signed.v2.json": share.list } }) as { publicKey: string };
+    const { publicKey } = await on(w.second, { step: "prepare", dir: w.dir, labels: LABELS, mark: w.mark, files: { "origin-token": password, known_hosts: `${known}\n`, [filesOf("levi-lan").tunnels]: `${JSON.stringify(table, null, 2)}\n`, "door.json": `${JSON.stringify({ ...door, offer: { ...door.offer, port: w.gadPort } }, null, 2)}\n`, "kekkai-netmap.signed.v2.json": share.list } }) as { publicKey: string };
     if (!/^ssh-ed25519 [A-Za-z0-9+/=]+ [a-z0-9-]+$/.test(publicKey) || !publicKey.endsWith(` ${w.mark}`)) throw new Error("levi gave no key");
     go(); say("2/4 ほかの 7 台と gad に、この鍵を登録しています…");
     const line = (open: number, listen: number): string => `from="${address[w.second]}",restrict,port-forwarding,permitopen="127.0.0.1:${open}",permitlisten="127.0.0.1:${listen}",command="/usr/bin/false" ${publicKey}`;

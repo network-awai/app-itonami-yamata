@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseTunnels } from "../dan-fleet-supervisor.mts";
 import { neededBefore } from "../deployed.mts";
 import { parseDoor } from "../door.mts";
-import { CLOSED_ON_GAD, main, NAMES, REAL, tokenIn, WRANGLER_ENV, type World } from "./keys.mts";
+import { CLOSED_ON_GAD, LABELS, main, NAMES, REAL, tokenIn, WRANGLER_ENV, type World } from "./keys.mts";
 import { onMachine } from "./on-machine.mts";
 
 const OTHERS = 'from="192.0.2.204",restrict ssh-ed25519 AAAAother murakumo-fleet-831-dan\n# a note\nssh-rsa AAAAowner somebody', DIR = "~/Library/Router Folder";
@@ -32,7 +32,7 @@ async function lab(o: { fault?: Fault; refuses?: string; wide?: string; noPort?:
   // Lets a key in when its public half stands in the other machine's file, as sshd does.
   const ssh = join(dir, "ssh"); writeFileSync(ssh, `#!${process.execPath}\n${SSH}`.replace("DIR", JSON.stringify(dir)).replace("SET", JSON.stringify({ refuses: o.refuses, wide: o.wide, noPort: o.noPort }))); chmodSync(ssh, 0o755);
   const keygen = put("keygen", `while test $# -gt 1; do test "$1" = -C && c=$2; test "$1" = -f && f=$2; shift; done; echo "made-up private half" > "$f"; echo "ssh-ed25519 AAAAnewkey $c" > "$f.pub"; chmod 600 "$f"`.replace("while test $# -gt 1", 'while test $# -gt 0'));
-  const launchctl = put("launchctl", `test -f '${dir}/levi-runs'`);
+  const launchctl = put("launchctl", `test -f '${dir}/'"runs-\${2##*/}"`);
   const cloud = { tunnels: [] as { id: string; name: string }[], services: [] as { service_id: string; name: string; body: any }[], secrets: new Map<string, string>([["OTHER", "x"]]) };
   if (o.bound) cloud.services.push({ service_id: "s-1", name: REAL.cloudflare.name, body: {} });
   const server = createServer(async (q, s) => {
@@ -55,7 +55,7 @@ async function lab(o: { fault?: Fault; refuses?: string; wide?: string; noPort?:
   const said: string[] = [], log = console.log, call = async (command: string, onSay?: (s: string) => void): Promise<{ code: number; text: string }> => { said.length = 0; console.log = (s: string) => { said.push(s); onSay?.(s); }; try { const code = await main(command, w); return { code, text: said.join("\n") }; } finally { console.log = log; } };
   const keys = (m: string): string => readFileSync(join(dir, m, ".ssh/authorized_keys"), "utf8");
   const untouched = (): void => { for (const m of machines) assert.equal(keys(m).trimEnd(), OTHERS, m); assert.ok(!existsSync(inside("levi", ""))); assert.deepEqual([cloud.tunnels, cloud.services, [...cloud.secrets.keys()]], [[], [], ["OTHER"]]); };
-  return { world: w as { node: World["node"]; cloudflare: { token: () => string } }, call, calls, cloud, keys, inside, untouched, runs: () => writeFileSync(join(dir, "levi-runs"), ""), done: () => { server.close(); server.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); } };
+  return { world: w as { node: World["node"]; cloudflare: { token: () => string } }, call, calls, cloud, keys, inside, untouched, runs: (label: string) => writeFileSync(join(dir, `runs-${label}`), ""), done: () => { server.close(); server.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("look changes nothing, make makes every part once, back takes every part away", async () => {
@@ -118,7 +118,7 @@ test("what could not be taken back is named, and back finishes it", async () => 
 test("it does not begin over leftovers, and takes nothing back that is in use", async () => {
   const half = await lab({ half: true }); try { const m = await half.call("make"); assert.equal(m.code, 1); assert.match(m.text, /back を付けて片付けて/); assert.ok(!existsSync(half.inside("levi", ""))); assert.equal((await half.call("back")).code, 0); half.untouched(); } finally { half.done(); }
   const bound = await lab({ bound: true }); try { const b = await bound.call("back"); assert.equal(b.code, 1); assert.match(b.text, /もう使われています/); assert.match(b.text, /取り消していません/); assert.ok(bound.calls.every((c) => c.startsWith("GET "))); } finally { bound.done(); }
-  const runs = await lab(); try { runs.runs(); for (const c of ["make", "back"]) { const r = await runs.call(c); assert.equal(r.code, 1); assert.match(r.text, /levi でルーターが動いています/); } runs.untouched(); } finally { runs.done(); }
+  for (const label of LABELS) { const runs = await lab(); try { runs.runs(label); for (const c of ["make", "back"]) { const r = await runs.call(c); assert.equal(r.code, 1); assert.match(r.text, /levi でルーターかトンネルが動いています/); } runs.untouched(); } finally { runs.done(); } }
 });
 
 test("a stop is followed: everything goes back, and the last step cannot be stopped", async () => {

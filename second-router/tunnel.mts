@@ -13,12 +13,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAUNCH_AGENT_LABEL } from "../names.mts";
 import { send } from "../signed-list/owner.mts";
-import { REAL, wayTo } from "./keys.mts";
+import { REAL, TUNNEL_LABEL, wayTo } from "./keys.mts";
 import type { TunnelPlace } from "./on-tunnel.mts";
 
 const VERSION = "2026.12.2";
 export const TUNNEL: TunnelPlace = {
-  dir: REAL.dir, label: "network.awai.yamata.tunnel", router: LAUNCH_AGENT_LABEL, port: 18231, readyMs: 60_000, version: VERSION,
+  dir: REAL.dir, label: TUNNEL_LABEL, router: LAUNCH_AGENT_LABEL, port: 18231, readyMs: 60_000, version: VERSION,
+  // The digest of the .tgz. The release notes name another one: that of the program inside it. With a new version, check the signature of Cloudflare once (codesign).
   url: `https://github.com/cloudflare/cloudflared/releases/download/${VERSION}/cloudflared-darwin-arm64.tgz`, sha256: "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3",
 };
 if (import.meta.main ?? (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
