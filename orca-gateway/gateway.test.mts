@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,14 @@ import { gatewayFiles, PLIST_TEMPLATE, renderPlist, targets } from "./install.mt
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (name: string): string => readFileSync(join(here, name), "utf8");
+
+const freePort = async (): Promise<number> => {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const { port } = s.address() as AddressInfo;
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+};
 
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
@@ -43,14 +52,6 @@ describe("orca local gateway process (stub upstream, no egress)", () => {
   let upstream: Server;
   let gateway: ChildProcess;
   let base = "";
-
-  const freePort = async (): Promise<number> => {
-    const s = createServer();
-    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
-    const { port } = s.address() as AddressInfo;
-    await new Promise<void>((r) => s.close(() => r()));
-    return port;
-  };
 
   before(async () => {
     upstream = createServer((req, res) => {
@@ -154,7 +155,74 @@ describe("orca local gateway process (stub upstream, no egress)", () => {
       await r.body?.cancel();
     }
     const h = (await (await fetch(`${base}/health`)).json()) as { legacy_names: Record<string, number>; route_prefer: string[] };
-    assert.deepEqual(h.route_prefer, ["public"], "without a line to the router it can go outside, so it does not name the word closed");
+    assert.deepEqual(h.route_prefer, ["public", "closed"]);
     assert.deepEqual(h.legacy_names, { MURAKUMO_DAN_SSH_HOST: 1, "x-murakumo-route-prefer": 1 });
+  });
+});
+
+/**
+ * `closed` (AWAI-5053): the pool and the public address are stand-ins that count what arrives, and `ssh` is a stand-in
+ * that hands out a made-up token and holds the forward (the gateway runs from a copy whose only change is that path). The question must never reach the public address.
+ */
+describe("a request that says closed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "relay-closed-")), gateways: ChildProcess[] = [], servers: Server[] = [];
+  const BROKEN = 0; // the pool breaks the connection; this is what sends a request outside when it does not say closed
+  let pool = 0, outside = 0, poolStatus = 200, poolPort = 0, publicPort = 0;
+  const answer = JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+  const standIn = async (count: () => void, status: () => number): Promise<number> => {
+    const s = createServer((q, r) => { if (q.method === "POST") count(); q.resume(); if (q.method === "POST" && status() === BROKEN) { q.socket.destroy(); return; } r.writeHead(q.method === "POST" ? status() : 200, { "content-type": "application/json" }); r.end(answer); });
+    servers.push(s); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+    return (s.address() as AddressInfo).port;
+  };
+  const start = async (more: Record<string, string>): Promise<{ base: string; log: () => string }> => {
+    const port = await freePort(); let log = "";
+    const g = spawn(process.execPath, [join(dir, "http-mcp.mts")], {
+      env: {
+        PATH: process.env.PATH ?? "", HOME: dir, YAMATA_MCP_HOST: "127.0.0.1", YAMATA_MCP_PORT: String(port), YAMATA_DAN_TUNNEL_PORT: String(poolPort), YAMATA_ADMISSION_WAIT_MS: "2000",
+        YAMATA_QWEN4_BASE_URL: `http://127.0.0.1:${publicPort}/v1`, YAMATA_QWEN4_READY_URL: `http://127.0.0.1:${publicPort}/ready`, ...more,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    gateways.push(g); g.stdout?.on("data", (c: Buffer) => (log += c.toString()));
+    for (let i = 0; i < 100 && !log.includes("gateway_listening"); i++) await new Promise((ok) => setTimeout(ok, 100));
+    return { base: `http://127.0.0.1:${port}`, log: () => log };
+  };
+  const seen = async (send: () => Promise<Response>): Promise<{ status: number; text: string; pool: number; outside: number }> => {
+    const from = [pool, outside], r = await send(), text = await r.text();
+    return { status: r.status, text, pool: pool - from[0]!, outside: outside - from[1]! };
+  };
+  const messages = [{ role: "user", content: "made up" }];
+  const chat = (base: string, headers: Record<string, string>) => seen(() => fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ model: "qwen4-35b-a3b", messages }) }));
+  const tool = (base: string, headers: Record<string, string>, args = {}) => seen(() => fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "murakumo_qwen4_chat", arguments: { messages, ...args } } }) }));
+  const closed = { "x-yamata-route-prefer": "closed" };
+
+  before(async () => {
+    writeFileSync(join(dir, "ssh"), `#!${process.execPath}\nif (process.argv.includes("-N")) setInterval(() => {}, 1000); else console.log("x".repeat(40));\n`, { mode: 0o755 });
+    for (const name of ["http-mcp.mts", "names.mts", "ssh-route.mts"]) writeFileSync(join(dir, name), read(name).replaceAll('"/usr/bin/ssh"', JSON.stringify(join(dir, "ssh"))));
+    poolPort = await standIn(() => pool++, () => poolStatus); publicPort = await standIn(() => outside++, () => 200);
+  });
+  after(() => { for (const g of gateways) g.kill("SIGTERM"); for (const s of servers) { s.close(); s.closeAllConnections(); } rmSync(dir, { recursive: true, force: true }); });
+
+  it("is answered by the pool, or gets the error of the pool, and never goes outside", async () => {
+    const g = await start({});
+    poolStatus = 200; assert.deepEqual([(await chat(g.base, closed)), (await tool(g.base, closed))].map((r) => [r.status, r.pool, r.outside]), [[200, 1, 0], [200, 1, 0]]);
+    poolStatus = BROKEN;
+    const names = [closed, { "x-murakumo-route-prefer": "Closed" }, { "x-yamata-route-prefer": "closed, closed" }, { "x-yamata-route-prefer": "public", "x-murakumo-route-prefer": "closed" }], from = outside;
+    const [chats, tools] = await Promise.all([Promise.all(names.map((h) => chat(g.base, h))), Promise.all([{}, { require_public: true }].map((args) => tool(g.base, closed, args)))]);
+    assert.equal(outside - from, 0, "nothing went outside"); assert.ok(chats.every((r) => r.status >= 500), chats.map((r) => r.status).join());
+    for (const r of tools) assert.match(r.text, /"isError":true/);
+    assert.ok(!g.log().includes("public_request"));
+    const without = await chat(g.base, {}), toolWithout = await tool(g.base, {}), line = g.log().split("\n").filter((l) => l.includes("public_request")).map((l) => JSON.parse(l) as Record<string, string>);
+    assert.deepEqual([without.status, without.outside, toolWithout.status, toolWithout.outside], [200, 1, 200, 1], "without the word a request goes outside when the pool fails, as before");
+    assert.deepEqual(line.map(({ at: _, ...l }) => l), ["/v1/chat/completions", "/mcp"].map((path) => ({ event: "public_request", path, why: "pool_failed" })));
+    assert.ok(!g.log().includes("made up"), "the log names no content");
+  });
+
+  it("is refused where the gateway asks only the public address, or asks it first", async () => {
+    poolStatus = 200;
+    const only = await start({ YAMATA_QWEN4_CLOSED_FALLBACK: "0" }), first = await start({ YAMATA_QWEN4_PREFER_LOCAL: "0" });
+    const [a, b] = [await chat(only.base, closed), await tool(only.base, closed)];
+    assert.deepEqual([a.status, a.outside, b.outside], [502, 0, 0]); assert.match(b.text, /may not leave the closed network/);
+    for (const r of [await chat(first.base, { ...closed, authorization: "Bearer made-up" }), await tool(first.base, closed)]) assert.deepEqual([r.status, r.pool, r.outside], [200, 1, 0]);
   });
 });
