@@ -37,6 +37,10 @@
         {
           "id": "ssh-route",
           "run": "node --test orca-gateway/ssh-route.test.mts"
+        },
+        {
+          "id": "signed-list",
+          "run": "node --test signed-list/signed-list.test.mts"
         }
       ]
     }
