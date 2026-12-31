@@ -203,14 +203,18 @@ export function freeMiBOf(vmStat: string): number {
   return Math.floor(sum / 1024 / 1024);
 }
 
+/** Whether a command on the host says yes. A connection that fails (ssh ends with 255) is an error and not a no. */
 function sshOk(...args: string[]): boolean {
   try {
     ssh(...args);
     return true;
-  } catch {
+  } catch (e) {
+    if (((e as { status?: unknown }).status ?? 255) === 255) throw new Error(`no answer from ${machine}`);
     return false;
   }
 }
+/** The words of a failed command would name its arguments and addresses; our own errors do not. */
+const wordsOf = (e: unknown): string => (e instanceof Error && !e.message.startsWith("Command failed") ? e.message.split("\n")[0]! : `a command on ${machine} failed`);
 
 function hostSha256(paths: readonly string[]): Map<string, string> {
   // A file the host does not have yet is left out of the map; shasum then ends with 1.
@@ -232,6 +236,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     machine = m;
     args.splice(named, 2);
   }
+  // `--machine=levi-lan` would otherwise be passed over, and the call would be about dan-lan.
+  const unknown = args.find((a) => a.startsWith("--"));
+  if (unknown) throw new Error(`unknown argument ${unknown}; the machine is given as two words: --machine levi-lan`);
   const [cmd = "manifest", given] = args;
   if (machine !== HOST && ["switch-label", "legacy"].includes(cmd)) throw new Error(`${cmd} is about ${HOST} only`);
   const files = deployedFilesOf(machine);
@@ -255,7 +262,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const listening = () => sshOk("/usr/sbin/lsof", "-nP", `-iTCP:${ROUTER_PORT}`, "-sTCP:LISTEN");
   const waitListening = async (seconds: number): Promise<boolean> => {
     for (let i = 0; i < seconds; i++) {
-      if (listening()) return true;
+      try {
+        if (listening()) return true;
+      } catch {} // asked again
       await sleep(1000);
     }
     return false;
@@ -325,10 +334,24 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     const service = `${domain}/${LAUNCH_AGENT_LABEL}`;
     const loaded = (): boolean => sshOk("launchctl", "print", service);
     const remove = async (): Promise<void> => {
-      if (loaded()) ssh("launchctl", "bootout", service);
-      for (let i = 0; i < 15 && listening(); i++) await sleep(1000);
-      ssh("rm", "-f", ...files.flatMap((f) => [`'${f.hostPath}'`, `'${f.hostPath}.new'`]));
-      if (loaded() || listening() || hostSha256(files.map((f) => f.hostPath)).size) throw new Error("NOT-BACK: a part of the router is still there");
+      try {
+        // bootout may end with an error while the job is still stopping. What is there afterwards decides, not its answer.
+        if (loaded()) sshOk("launchctl", "bootout", service);
+        for (let i = 0; i < 15 && (loaded() || listening()); i++) await sleep(1000);
+        ssh("rm", "-f", ...files.flatMap((f) => [`'${f.hostPath}'`, `'${f.hostPath}.new'`]));
+        if (loaded() || listening()) throw new Error("the router still runs");
+        if (hostSha256(files.map((f) => f.hostPath)).size) throw new Error("a part of the router is still there");
+      } catch (e) {
+        throw new Error(`NOT-BACK: ${wordsOf(e)}; run: node deployed.mts uninstall --machine ${machine}`);
+      }
+    };
+    const removeOrEnd = async (): Promise<void> => {
+      try {
+        await remove();
+      } catch (e) {
+        console.error(wordsOf(e));
+        process.exit(2);
+      }
     };
     const sha = hostSha256(files.map((f) => f.hostPath));
     if (cmd === "uninstall") {
@@ -339,8 +362,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
         console.log(JSON.stringify({ mode: "VALIDATE_ONLY", plan, digest }, null, 2));
         process.exit(given ? 1 : 0);
       }
-      await remove();
-      console.log(JSON.stringify({ mode: "VALIDATE_AND_EXECUTE", digest, removed: sha.size, stays: "secrets, tunnel table, signed list and logs" }, null, 2));
+      await removeOrEnd();
+      console.log(JSON.stringify({ mode: "VALIDATE_AND_EXECUTE", digest, removed: sha.size, stays: "secrets, tunnel table, signed list, logs and backups of a deploy" }, null, 2));
       process.exit(0);
     }
     const target = machine;
@@ -368,13 +391,16 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       }
       if (lanes < expected) throw new Error(`only ${lanes} of ${expected} machines are ready`);
     } catch (e) {
-      // The words of a failed ssh would name its arguments; the first line of our own errors does not.
-      console.error((e as Error).message.startsWith("Command failed") ? "a command on the machine failed" : (e as Error).message);
-      await remove();
-      console.error("the router is stopped and its files are removed again");
+      console.error(wordsOf(e));
+      await removeOrEnd();
+      console.error("the router is stopped and the copied files are removed again");
       process.exit(1);
     }
-    console.log(JSON.stringify({ mode: "VALIDATE_AND_EXECUTE", digest, machine, lanes, expected, freeMiBBefore: freeMiB, freeMiBAfter: freeMiBOf(ssh("vm_stat")) }, null, 2));
+    let freeMiBAfter: number | "unmeasured" = "unmeasured";
+    try {
+      freeMiBAfter = freeMiBOf(ssh("vm_stat"));
+    } catch {} // the router runs; only the figure is missing
+    console.log(JSON.stringify({ mode: "VALIDATE_AND_EXECUTE", digest, machine, lanes, expected, freeMiBBefore: freeMiB, freeMiBAfter }, null, 2));
   } else if (cmd === "switch-label") {
     const uid = ssh("id", "-u").trim();
     const domain = `gui/${uid}`;

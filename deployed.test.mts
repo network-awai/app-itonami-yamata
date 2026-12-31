@@ -46,19 +46,19 @@ test("the memory that can be had is read from vm_stat, and an answer of another 
 });
 
 /** dan answers with eight machines. levi has a folder of its own; its router "runs" while the file `loaded` is there. */
-function lan(o: { lanes?: number; bootstrap?: "fails"; secrets?: readonly string[]; free?: number } = {}) {
+function lan(o: { lanes?: number; bootstrap?: "fails"; bootout?: "error" | "stays"; cut?: "after start" | "at the end"; secrets?: readonly string[]; free?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "yamata-lan-")), bin = join(dir, "bin"), at = (host: string, p: string): string => p.replace("/Users/node", join(dir, host));
   const health = (n: number): string => JSON.stringify({ peers: Object.fromEntries([...levi.peers.slice(0, n).map((p) => p.node), "7735hs-mq-220"].map((n2) => [n2, { lanes: { a: { ready: true } } }])) });
   for (const h of ["dan-lan", "levi-lan"]) { mkdirSync(at(h, dirname(LAUNCH_AGENT)), { recursive: true }); mkdirSync(at(h, ROUTER_DIR), { recursive: true }); writeFileSync(join(dir, h, "vm"), VM(o.free ?? 90_000, o.free)); }
   writeFileSync(join(dir, "dan-lan/health"), health(8)); writeFileSync(join(dir, "dan-lan/loaded"), ""); writeFileSync(join(dir, "levi-lan/health"), health(o.lanes ?? 8));
   for (const n of o.secrets ?? neededBefore("levi-lan")) writeFileSync(join(at("levi-lan", ROUTER_DIR), n), `made-up-secret-${n}`);
   mkdirSync(bin); const put = (n: string, text: string): void => { writeFileSync(join(bin, n), `#!/bin/sh\n${text}\n`); chmodSync(join(bin, n), 0o755); };
-  put("ssh", `while :; do case "$1" in -o|-J) shift 2;; *) break;; esac; done; h=$1; shift; echo "$h $*" >> '${dir}/log'\nc=$(printf '%s' "$*" | sed "s#/Users/node#${dir}/$h#g; s#/usr/sbin/lsof#lsof#g")\nH='${dir}'/$h sh -c "$c" > '${dir}/out'; r=$?; sed "s#${dir}/$h#/Users/node#g" '${dir}/out'; exit $r`);
-  put("launchctl", `case "$1" in print) test -f "$H/loaded";; bootstrap) ${o.bootstrap === "fails" ? "exit 5" : `test -f "$3" && touch "$H/loaded"`};; bootout) rm -f "$H/loaded";; esac`);
+  put("ssh", `while :; do case "$1" in -o|-J) shift 2;; *) break;; esac; done; h=$1; shift; echo "$h $*" >> '${dir}/log'\n${o.cut === "after start" ? `if test $h = levi-lan && test -f '${dir}/levi-lan/loaded'; then exit 255; fi\n` : o.cut ? `if test "$*" = vm_stat && test -f '${dir}/levi-lan/loaded'; then exit 255; fi\n` : ""}c=$(printf '%s' "$*" | sed "s#/Users/node#${dir}/$h#g; s#/usr/sbin/lsof#lsof#g")\nH='${dir}'/$h sh -c "$c" > '${dir}/out'; r=$?; sed "s#${dir}/$h#/Users/node#g" '${dir}/out'; exit $r`);
+  put("launchctl", `case "$1" in print) test -f "$H/loaded";; bootstrap) ${o.bootstrap === "fails" ? "exit 5" : `test -f "$3" && touch "$H/loaded"`};; bootout) ${o.bootout === "stays" ? "exit 5" : `rm -f "$H/loaded"${o.bootout ? "; exit 36" : ""}`};; esac`);
   put("lsof", `test -f "$H/loaded"`); put("id", "echo 501"); put("vm_stat", `cat "$H/vm"`); put("shasum", `shift 2; sha256sum "$@"`); put("curl", `cat > /dev/null; test -f "$H/loaded" && cat "$H/health"`);
   const run = (...args: string[]) => { const r = spawnSync(process.execPath, ["--no-warnings", join(here, "deployed.mts"), ...args], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, YAMATA_INSTALL_WAIT_SEC: "2" } }); return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) as { digest: string; notReady: string[]; expected: number; lanes: number; mode: string } }; };
   const left = (): string[] => [...readdirSync(at("levi-lan", ROUTER_DIR)), ...readdirSync(at("levi-lan", dirname(LAUNCH_AGENT)))].sort();
-  return { run, left, log: () => readFileSync(join(dir, "log"), "utf8"), loaded: () => existsSync(join(dir, "levi-lan/loaded")), break: () => writeFileSync(at("levi-lan", `${ROUTER_DIR}/router.mts`), "other"), done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, run, left, log: () => readFileSync(join(dir, "log"), "utf8"), loaded: () => existsSync(join(dir, "levi-lan/loaded")), break: () => writeFileSync(at("levi-lan", `${ROUTER_DIR}/router.mts`), "other"), done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const L = ["--machine", "levi-lan"], before = [...neededBefore("levi-lan")].sort();
 
@@ -78,10 +78,23 @@ test("install shows its plan, runs only that plan, and uninstall leaves what was
 });
 
 test("a router that does not start, or sees fewer machines than the first one, is taken away again", () => {
-  for (const [o, why] of [[{ bootstrap: "fails" }, /a command on the machine failed/], [{ lanes: 6 }, /only 6 of 8 machines are ready/]] as const) {
+  for (const [o, why] of [[{ bootstrap: "fails" }, /a command on levi-lan failed/], [{ lanes: 6 }, /only 6 of 8 machines are ready/]] as const) {
     const l = lan(o);
     try { const { digest } = l.run("install", ...L).json(), r = l.run("install", ...L, digest); assert.equal(r.code, 1); assert.match(r.err, why); assert.match(r.err, /removed again/); assert.ok(!l.loaded()); assert.deepEqual(l.left(), before); } finally { l.done(); }
   }
+});
+
+test("a take-back that cannot be finished says NOT-BACK and names no command, and an error of bootout alone does not matter", () => {
+  for (const [o, code, why] of [[{ cut: "after start" }, 2, /NOT-BACK: no answer from levi-lan; run: node deployed\.mts uninstall --machine levi-lan/], [{ lanes: 1, bootout: "stays" }, 2, /NOT-BACK: the router still runs/], [{ lanes: 1, bootout: "error" }, 1, /copied files are removed again/]] as const) {
+    const l = lan(o);
+    try { const { digest } = l.run("install", ...L).json(), r = l.run("install", ...L, digest); assert.equal(r.code, code, r.err); assert.match(r.err, why); assert.doesNotMatch(r.err, /Command failed|BatchMode|\n\s+at /); if (code === 1) assert.deepEqual(l.left(), before); else assert.doesNotMatch(r.err, /removed again/); } finally { l.done(); }
+  }
+  const l = lan({ cut: "at the end" });
+  try { const { digest } = l.run("install", ...L).json(), r = l.run("install", ...L, digest); assert.equal(r.code, 0, r.err); assert.match(r.out, /"freeMiBAfter": "unmeasured"/); assert.ok(l.loaded()); } finally { l.done(); }
+});
+
+test("the machine given with an equals sign is refused and does not mean the first router", () => {
+  const l = lan(); try { for (const c of ["deploy", "switch-label", "install"]) { const r = l.run(c, "--machine=levi-lan"); assert.notEqual(r.code, 0); assert.match(r.err, /two words/); } assert.ok(!existsSync(join(l.dir, "log")), "nobody was asked"); } finally { l.done(); }
 });
 
 test("install stops before it copies when a secret is missing or the memory is short, and never touches the first router", () => {

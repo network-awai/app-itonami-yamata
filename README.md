@@ -66,6 +66,7 @@ node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes 
 
 - `install` needs the secrets, the tunnel table and the signed list on the machine first. It looks at their names only.
 - It does not begin with less than 1144 MiB of memory to be had, and takes everything away again when a Mac is missing.
+- An error that begins with `NOT-BACK`, or Ctrl-C in the middle, may leave files or a running router: `uninstall` repairs both.
 - `manifest`, `verify` and `deploy` take `--machine` too. Without it they are about dan-lan, and dan-lan cannot be uninstalled.
 - Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
 
