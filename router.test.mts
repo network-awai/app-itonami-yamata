@@ -1407,9 +1407,12 @@ describe("the mark of a conversation (prompt_cache_key or x-yamata-prefix-key)",
       hold: (opts?: { mark?: string }) => Promise<{ node: string; end: () => Promise<void> }>;
       setHealthy: (node: string, healthy: boolean) => Promise<void>;
       forward: (ms: number) => Promise<void>;
+      /** What the last answer said about the reading: hit, miss or none. */
+      said: () => string | null;
     }) => Promise<void>,
   ): Promise<void> {
     let clock = 1_000_000;
+    let said: string | null = null;
     let waiting: { arrived: (node: string) => void; until: Promise<void> } | null = null;
     const backends = await Promise.all(
       names.map((node) =>
@@ -1470,10 +1473,12 @@ describe("the mark of a conversation (prompt_cache_key or x-yamata-prefix-key)",
         });
         await res.text();
         assert.equal(res.status, 200);
+        said = res.headers.get("x-yamata-prefix-affinity");
         return res.headers.get("x-murakumo-node")!;
       };
       await run({
         ask,
+        said: () => said,
         hold: async (opts) => {
           let release = (): void => {};
           const until = new Promise<void>((done) => (release = done));
@@ -1546,6 +1551,19 @@ describe("the mark of a conversation (prompt_cache_key or x-yamata-prefix-key)",
       assert.equal(await ask({ mark: "new" }), two);
       await setHealthy(first.node, true);
       assert.equal(await ask({ mark: "one" }), two);
+    }));
+
+  it("says miss for a node that was lost, also when nobody else read the beginning", () =>
+    withFleet(async ({ ask, said, setHealthy }) => {
+      const node = await ask({ mark: "one" });
+      await ask({ mark: "one" });
+      assert.equal(said(), "hit");
+      await setHealthy(node, false);
+      await setHealthy(node, true);
+      await ask({ mark: "one" });
+      assert.equal(said(), "miss");
+      await ask({ mark: "one" });
+      assert.equal(said(), "hit");
     }));
 
   it("forgets after the same time as without a mark", () =>

@@ -873,7 +873,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       if (shared) return { state: shared, affinityHit: false };
     }
 
-    const pinnedNode = lookupAffinity(affinityKey);
+    const pinnedNode = sharedKey ? null : lookupAffinity(affinityKey);
     if (pinnedNode) {
       const hit = candidates.find((c) => c.config.node === pinnedNode);
       if (hit) return { state: hit, affinityHit: true };

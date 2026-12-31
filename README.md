@@ -131,7 +131,8 @@ A marked request goes to the first free node of this list: the one that read the
 conversation last, one that read the same beginning (system text and tool names),
 then one after the other. A node that is busy, silent or was not ready since it read
 is passed over, and nothing waits for it. Entries count for ten minutes. Without a
-mark the router uses the last node that read the beginning, as before.
+mark the rule is the old one: the last node that read the beginning, else the next in
+turn. A mark without system text and tools also follows the old rule, for its own key.
 
 ## Tests and CI
 
