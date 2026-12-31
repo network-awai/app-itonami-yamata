@@ -15,7 +15,7 @@ type Settings = { routerId: string; port: number; kekkaiGate: Record<string, unk
 const dan = JSON.parse(read("deploy/dan-lan/fleet-dan-lan.json")) as Settings, levi = JSON.parse(read("deploy/levi-lan/fleet-levi-lan.json")) as Settings;
 
 test("the second router has the same eight Macs under the same names; only its own place differs", () => {
-  const bare = (s: Settings) => ({ ...s, routerId: "", kekkaiGate: { ...s.kekkaiGate, selfNodeId: "" }, peers: s.peers.filter((p) => !p.node.startsWith("7735hs")).map((p) => ({ ...p, baseUrl: "", transport: "" })) });
+  const bare = (s: Settings) => ({ ...s, routerId: "", kekkaiGate: { ...s.kekkaiGate, selfNodeId: "", keepNewest: true }, peers: s.peers.filter((p) => !p.node.startsWith("7735hs")).map((p) => ({ ...p, baseUrl: "", transport: "" })) });
   assert.deepEqual(bare(levi), bare(dan)); assert.equal(levi.peers.length, 8); assert.notEqual(levi.routerId, dan.routerId); assert.equal(levi.kekkaiGate.selfNodeId, "levi");
   assert.deepEqual(levi.peers.filter((p) => p.transport === "local").map((p) => [p.node, new URL(p.baseUrl).port]), [["levi", "18235"]]);
   const tunnels = parseTunnels(read("deploy/levi-lan/tunnels-levi-lan.example.json")), away = levi.peers.filter((p) => p.transport !== "local");

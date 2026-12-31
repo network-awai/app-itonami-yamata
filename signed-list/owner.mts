@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { daysLeft, isDue, keyExists, makeKey, readList, sameNames, signedList, storedSigner, throwawaySigner, WARN_DAYS, type Machines, type Run, type Signer } from "./list.mts";
+import { daysLeft, nextVersion, isDue, keyExists, makeKey, readList, sameNames, signedList, storedSigner, throwawaySigner, WARN_DAYS, type Machines, type Run, type Signer } from "./list.mts";
 import { longest, type NewList, type RouterLook, type RouterPlace, type RouterStep, type Settled } from "./on-router.mts";
 
 type Way = readonly string[];
@@ -158,7 +158,7 @@ export async function main(command: string, w: World, run?: Run, now: () => numb
       let l = await look(r); if (!works(l)) refused.push(r.name); let f = readList(l.list, l.spki); ends[r.name] = f.endSec; if (!same(f)) throw new Error("the names differ"); if (!signer) continue;
       if (signer.spki !== l.spki) throw new Error("the router knows another key");
       if (isDue(f.endSec, now())) {
-        await on(r, "renew", { text: signedList(machines, f.version + 1, signer, now()), spki: signer.spki });
+        await on(r, "renew", { text: signedList(machines, nextVersion(f.version, now()), signer, now()), spki: signer.spki });
         l = await look(r); f = readList(l.list, l.spki); ends[r.name] = f.endSec; const at = refused.indexOf(r.name); if (works(l) && at >= 0) refused.splice(at, 1); else if (!works(l) && at < 0) refused.push(r.name);
       }
     } catch (e) { faults.push(`${r.name}: ${words(e)}`); if (/NOT-BACK|^unknown:/.test(words(e)) && !refused.includes(r.name)) refused.push(r.name); }
@@ -216,7 +216,7 @@ export async function main(command: string, w: World, run?: Run, now: () => numb
       go(); const old = facts(looks[i]!), ours = looks[i]!.spki === signer.spki, runs = works(looks[i]!);
       // The first list from the new key names the same machines. A machine comes or goes afterwards, by machines.json and this line.
       if (!ours && !same(old)) throw new Error("the names differ"); if (ours && runs && same(old) && !isDue(old.endSec, now())) { ends = Math.min(ends, old.endSec); continue; }
-      const list = { text: signedList(machines, old.version + 1, signer, now()), spki: signer.spki };
+      const list = { text: signedList(machines, nextVersion(old.version, now()), signer, now()), spki: signer.spki };
       if (ours && runs) await on(r, "renew", list); else await on(r, "change", list);
       // A list that had ended is not worth going back to, and one of our own is replaced by the next one of our own.
       if (runs && !ours) changed.push(r); else stays = true;
