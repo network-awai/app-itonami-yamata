@@ -8,7 +8,7 @@
  *   - Enforces fail-closed default deny on missing, unreadable, unverified, non-authorized, or expired peers
  */
 import { createPublicKey, verify } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
 export const PINNED_KEKKAI_AUTHORITY_SPKI =
   "MCowBQYDK2VwAyEAdBiYraXQvFNsc3NLpuPl3qsZ+72LnzwlHfA0Twr3iuQ=" as const;
@@ -27,6 +27,11 @@ export interface KekkaiGateConfig {
   authoritySpki?: string;
   maxStaleMs?: number;
   clockSkewSec?: number;
+  /**
+   * Keep a copy of the newest signed list beside it (`<snapshotPath>.newest`) and go on with that one when an older list
+   * comes back. Without it an older list counts until its own end, also with a machine that was taken off since (AWAI-5082).
+   */
+  keepNewest?: boolean;
 }
 
 export interface KekkaiNodeEntry {
@@ -601,7 +606,7 @@ export class KekkaiGateTracker {
         return this.cachedResult;
       }
       const raw = readFileSync(this.config.snapshotPath, "utf8");
-      const snapshot = parseKekkaiGateContent(raw, this.config);
+      const snapshot = this.newestOf(raw, parseKekkaiGateContent(raw, this.config), this.config.snapshotPath);
       this.cachedMtimeKey = mtimeKey;
       this.cachedResult = { valid: true, snapshot, error: null, loadedAtMs: ts };
       return this.cachedResult;
@@ -615,6 +620,35 @@ export class KekkaiGateTracker {
       };
       return this.cachedResult;
     }
+  }
+
+  /**
+   * The list that was just read, or the newer one that was here before. A kept list has to pass the same signature check, so
+   * after a change of the key the old one no longer counts. A list that cannot be read stays an error; it is not replaced.
+   */
+  private newestOf(raw: string, read: KekkaiGateSnapshot, path: string): KekkaiGateSnapshot {
+    if (!this.config?.keepNewest || !read.signed) return read;
+    const file = `${path}.newest`;
+    let kept: KekkaiGateSnapshot | null = null;
+    try {
+      kept = parseKekkaiGateContent(readFileSync(file, "utf8"), this.config);
+    } catch {
+      // none yet, or signed with an earlier key
+    }
+    const version = read.version ?? 0;
+    if (kept && (kept.version ?? 0) > version) {
+      console.error(JSON.stringify({ event: "older_list_ignored", version, kept: kept.version }));
+      return kept;
+    }
+    if (kept?.version !== version) {
+      try {
+        writeFileSync(`${file}.new`, raw, { mode: 0o600 });
+        renameSync(`${file}.new`, file);
+      } catch {
+        console.error(JSON.stringify({ event: "newest_list_not_kept", version }));
+      }
+    }
+    return read;
   }
 
   evaluateNode(nodeId: string): KekkaiAdmissionVerdict {

@@ -11,7 +11,8 @@
     "format": "signed-netmap-v2",
     "requireSignature": true,
     "authoritySpki": "MCowBQYDK2VwAyEAhMpHWyd5JJZrTEJJZ/aVwdR9i4p1u5dBQWOlahzHfyo=",
-    "clockSkewSec": 300
+    "clockSkewSec": 300,
+    "keepNewest": true
   },
   "limits": {
     "streamIdleMs": 90000,
