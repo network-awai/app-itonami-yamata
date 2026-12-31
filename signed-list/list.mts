@@ -45,6 +45,8 @@ const signerOf = (key: KeyObject): Signer => ({
 /** For a dry run: a key that lives as long as this process. No router has its public half. */
 export const throwawaySigner = (): Signer => signerOf(generateKeyPairSync("ed25519").privateKey);
 
+/** Always more than the last one. The time in seconds, so that it is also more than a list this program has not seen (a router may keep the newest). */
+export const nextVersion = (last: number, nowMs: number): number => Math.max(last + 1, Math.floor(nowMs / 1000));
 /** A finished list, read back with the code of the router before anybody gets it. */
 export function signedList(m: Machines, version: number, signer: Signer, nowMs: number): string {
   const payload = payloadOf(m, version, nowMs);

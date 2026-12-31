@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,8 +8,8 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { sameListKey } from "../deployed.mts";
-import { evaluateKekkaiGate, verifySignedNetmapV2Envelope } from "../kekkai-gate.mts";
-import { daysLeft, GOOD_DAYS, isDue, KEY_SERVICE, keyExists, makeKey, readList, RENEW_DAYS, signedList, storedSigner, throwawaySigner, WARN_DAYS, type Machines, type Run, type Signer } from "./list.mts";
+import { evaluateKekkaiGate, KekkaiGateTracker, verifySignedNetmapV2Envelope } from "../kekkai-gate.mts";
+import { daysLeft, GOOD_DAYS, isDue, KEY_SERVICE, keyExists, makeKey, nextVersion, readList, RENEW_DAYS, signedList, storedSigner, throwawaySigner, WARN_DAYS, type Machines, type Run, type Signer } from "./list.mts";
 import { onRouter, type RouterLook, type RouterPlace } from "./on-router.mts";
 import { JOB_FILES, main, REAL, type World } from "./owner.mts";
 
@@ -139,7 +139,7 @@ test("the owner's line: look changes nothing, make does all of it, a second make
     const none = await o.call("back", k.run); assert.equal(none.code, 0); assert.match(none.text, /戻すものはありませんでした/); rmSync(join(dirname(o.plist), "../log"), { force: true });
     assert.equal(k.items.size, 0); assert.equal(r.restarts(), 1); assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.equal(o.log(), ""); assert.ok(!existsSync(o.w.job.dir) && !existsSync(r.at("backups-pre-list")));
     const m = await o.call("make", k.run); assert.equal(m.code, 0, m.text); const now = await r.look(), spki = storedSigner(k.run).spki;
-    assert.equal(now.spki, spki); assert.equal(readList(now.list, spki).version, 2); assert.equal(o.note().endSec, readList(now.list, spki).endSec); assert.equal(r.restarts(), 2);
+    assert.equal(now.spki, spki); assert.ok(readList(now.list, spki).version > 1_700_000_000); assert.equal(o.note().endSec, readList(now.list, spki).endSec); assert.equal(r.restarts(), 2);
     for (const f of JOB_FILES) assert.equal(readFileSync(join(o.w.job.dir, f), "utf8"), readFileSync(join(root, f), "utf8")); assert.match(readFileSync(o.plist, "utf8"), /owner\.mts<\/string><string>renew</); assert.match(o.log(), /launchctl bootstrap/); assert.match(m.text, /1 回目が動いたことを確かめました/);
     const secret = k.items.get(KEY_SERVICE)!; for (const t of [m.text, readFileSync(o.plist, "utf8"), o.log(), now.list, readFileSync(r.at("fleet.json"), "utf8")]) assert.ok(!t.includes(secret));
     const again = await o.call("make", k.run); assert.equal(again.code, 0, again.text); assert.equal(r.restarts(), 2); assert.equal((await r.look()).list, now.list);
@@ -171,7 +171,7 @@ test("the old list is not put back once it has ended", async () => {
 test("the daily job signs a list that is a week old, leaves a younger one alone, and never warns while there is time", async () => {
   const k = store(), { signer } = makeKey(k.run), r = await router({ signer, signedAgoDays: 8 }), o = await world(r);
   try {
-    assert.equal((await o.call("renew", k.run)).code, 0); const l = await r.look(), f = readList(l.list, signer.spki); assert.equal(f.version, 2); assert.ok(daysLeft(f.endSec, Date.now()) > 89.9); assert.equal(r.restarts(), 1, "without a restart"); assert.equal(o.note().endSec, f.endSec);
+    assert.equal((await o.call("renew", k.run)).code, 0); const l = await r.look(), f = readList(l.list, signer.spki); assert.ok(f.version > 1_700_000_000); assert.ok(daysLeft(f.endSec, Date.now()) > 89.9); assert.equal(r.restarts(), 1, "without a restart"); assert.equal(o.note().endSec, f.endSec);
     assert.equal((await o.call("renew", k.run)).code, 0); assert.equal((await r.look()).list, l.list); assert.equal(o.log(), "");
   } finally { o.done(); await r.done(); }
 });
@@ -236,4 +236,24 @@ test("what the owner reads when the old state did not come back never says that 
 test("the line does its work also through a link and from a read-only copy, and never ends without a word", async () => {
   const dir = mkdtempSync(join(tmpdir(), "signed-list-link-")), link = join(dir, "link.mts"); symlinkSync(join(root, "signed-list/owner.mts"), link);
   try { const c = spawn(process.execPath, ["--no-warnings", link, "no-such-word"], { stdio: ["ignore", "pipe", "ignore"] }); let out = ""; c.stdout.on("data", (d) => { out += d; }); assert.equal(await new Promise((r) => c.on("close", r)), 2); assert.match(out, /look か back/); } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("a router that keeps the newest list goes on with it when an older one comes back, also after a restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "signed-list-newest-")), path = join(dir, "list.json"), s = throwawaySigner(), other = throwawaySigner(), base = JSON.parse(readFileSync(join(root, "signed-list/machines.json"), "utf8")) as Machines, less = { ...base, peers: base.peers.slice(1) }, gone = base.peers[0]!;
+  let tick = 0; const put = (text: string): void => { writeFileSync(path, text); utimesSync(path, ++tick, tick); };
+  const gate = (o: { keepNewest?: boolean; spki?: string } = {}) => new KekkaiGateTracker({ enabled: true, snapshotPath: path, format: "signed-netmap-v2", requireSignature: true, authoritySpki: o.spki ?? s.spki, keepNewest: o.keepNewest ?? true }, Date.now);
+  const old = signedList(base, 1, s, Date.now()), next = signedList(less, 2, s, Date.now()), error = console.error, said: string[] = []; console.error = (x: string) => { said.push(x); };
+  try {
+    const g = gate(); put(old); assert.equal(g.evaluateNode(gone).allowed, true); put(next); assert.equal(g.evaluateNode(gone).allowed, false);
+    put(old); assert.equal(g.evaluateNode(gone).allowed, false, "the older list does not bring the machine back"); assert.equal(g.evaluateNode(less.peers[0]!).allowed, true, "and nobody else is refused"); assert.match(said.join(), /older_list_ignored/);
+    assert.equal(gate().evaluateNode(gone).allowed, false, "after a restart"); assert.equal(gate({ keepNewest: false }).evaluateNode(gone).allowed, true, "the first router is as before");
+    put("broken"); assert.equal(g.evaluateNode(less.peers[0]!).allowed, false, "a list that cannot be read is not replaced");
+    put(signedList(base, 1, other, Date.now())); assert.equal(gate({ spki: other.spki }).evaluateNode(gone).allowed, true, "a new key begins anew");
+    assert.ok(nextVersion(2, Date.now()) > 1_700_000_000); assert.equal(nextVersion(9e9, Date.now()), 9e9 + 1);
+  } finally { console.error = error; rmSync(dir, { recursive: true }); }
+});
+
+test("the settings of the second router reach its gate", () => {
+  const { kekkaiGate } = JSON.parse(readFileSync(join(root, "deploy/levi-lan/fleet-levi-lan.json"), "utf8")) as { kekkaiGate: { keepNewest?: boolean } }; assert.equal(kekkaiGate.keepNewest, true);
+  assert.match(readFileSync(join(root, "router-service.mts"), "utf8"), /keepNewest: topologyKekkai\?\.keepNewest/);
 });

@@ -137,6 +137,7 @@ function resolveKekkaiGateConfig(
       cli.kekkaiAuthoritySpki ?? topologyKekkai?.authoritySpki ?? PINNED_KEKKAI_AUTHORITY_SPKI,
     maxStaleMs: topologyKekkai?.maxStaleMs,
     clockSkewSec: topologyKekkai?.clockSkewSec,
+    keepNewest: topologyKekkai?.keepNewest,
   };
 }
 
