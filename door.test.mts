@@ -160,6 +160,8 @@ describe("the door of a running router, and a gateway that comes through it", ()
       assert.equal(ok.headers.get("x-yamata-route"), "router-line");
       assert.equal(ok.headers.get("x-murakumo-node"), "n1");
       assert.equal((await fetch(`${base}/ready`)).status, 200);
+      // Whoever asks for "closed" looks here first whether the gateway keeps that word.
+      assert.deepEqual(((await (await fetch(`${base}/health`)).json()) as { route_prefer: string[] }).route_prefer, ["closed"]);
 
       // The node is at work and the line hangs: the open question ends instead of waiting for minutes.
       hold = true;

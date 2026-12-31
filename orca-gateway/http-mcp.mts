@@ -1035,6 +1035,8 @@ function getGatewayHealthSnapshot() {
     context_length: CONTEXT_WINDOW,
     public_base: PUBLIC_BASE_URL,
     prefer_local: PREFER_LOCAL,
+    // The words of x-yamata-route-prefer that this gateway keeps. With a line to the router it has no public way at all.
+    route_prefer: LINE_KEY_FILE ? ["closed"] : ["public"],
     endpoints: ["/mcp", "/v1/models", "/v1/chat/completions", "/v1/responses", "/health", "/ready"],
     legacy_names: legacyNameCounts(),
     tunnel: {

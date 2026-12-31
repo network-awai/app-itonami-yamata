@@ -13,7 +13,7 @@ while the Mac is on another network. `YAMATA_DAN_SSH_JUMP` names another jump ho
 On a machine to which the router's host offers its door (`door.mts` in the top directory), the gateway runs without
 ssh: `YAMATA_ROUTER_KEY_FILE` names the file with the key of that machine and `YAMATA_DAN_TUNNEL_PORT` the offered
 port. It then asks only the router, never murakumo.cloud, and answers 502 at once when the line is down, so that whoever
-asks can go another way. A line that hangs is given up after two looks without an answer (20 to 30 seconds).
+asks can go another way. Its `/health` therefore names `closed` in `route_prefer`. A line that hangs is given up after two looks without an answer (20 to 30 seconds).
 
 This directory is the source of truth. The deployed copy in
 `~/.orca/tools/murakumo-qwen4-mcp/` and the LaunchAgent
