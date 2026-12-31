@@ -8,32 +8,53 @@
  *   change   a list from another key: settings and list together, then one restart in a quiet moment
  *   renew    a list from the same key: only the file, no restart, the router reads it by itself
  *   back     the list and the public half from before the first change, one restart
+ *   settle   what became of a step whose answer never arrived; one that has not begun yet will not begin any more
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 export interface RouterPlace { readonly node: string; readonly dir: string; readonly settings: string; readonly port: number; readonly restart: readonly string[]; readonly quietMs: number; readonly readyMs: number }
-export type RouterStep = "look" | "trial" | "change" | "renew" | "back";
+export type RouterStep = "look" | "trial" | "change" | "renew" | "back" | "settle";
+export type Settled = { readonly state: "running" | "cancelled" } | { readonly state: "ok"; readonly result: unknown } | { readonly state: "error"; readonly error: string };
 export interface NewList { readonly text: string; readonly spki: string }
 export interface RouterLook { readonly spki: string; readonly list: string; readonly ready: readonly string[]; readonly busy: readonly string[]; readonly reads: boolean; readonly admitted: number; readonly refused: readonly string[]; readonly kept: { readonly spki: string; readonly list: string } | null }
 
-const LIST = "kekkai-netmap.signed.v2.json", KEPT = "backups-pre-list", SPKI = /("authoritySpki"\s*:\s*")([A-Za-z0-9+/=]+)(")/g;
+const LIST = "kekkai-netmap.signed.v2.json", KEPT = "backups-pre-list", RUN = "signed-list-run-", SPKI = /("authoritySpki"\s*:\s*")([A-Za-z0-9+/=]+)(")/g;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const spkiIn = (settings: string): string => { const all = [...settings.matchAll(SPKI)]; if (all.length !== 1) throw new Error("the settings do not name one public half"); return all[0]![2]!; };
 const withSpki = (settings: string, spki: string): string => { spkiIn(settings); return settings.replace(SPKI, (_, a: string, __, c: string) => `${a}${spki}${c}`); };
 
-/** One change at a time. The lock is the one of the other tool that changes this router (model-key), so they wait for each other. */
-export async function onRouter(step: RouterStep, place: RouterPlace, list: NewList | null = null): Promise<unknown> {
-  const w: RouterPlace = { ...place, dir: place.dir.replace(/^~(?=\/)/, () => homedir()) };
+/** The longest that one step works once it has the lock. */
+export const longest = (w: RouterPlace): number => w.quietMs + 2 * w.readyMs + 180_000;
+
+/**
+ * One change at a time. The lock is the one of the other tool that changes this router (model-key), so they wait for each
+ * other. `id` names this run: whoever creates its file first decides, this run by beginning or `settle` by calling it off.
+ */
+export async function onRouter(step: RouterStep, place: RouterPlace, list: NewList | null = null, id: string = crypto.randomUUID()): Promise<unknown> {
+  const w: RouterPlace = { ...place, dir: place.dir.replace(/^~(?=\/)/, () => homedir()) }, file = join(w.dir, `${RUN}${id.replace(/[^A-Za-z0-9-]/g, "")}.json`);
   if (step === "look" || step === "trial") return act(step, w, list);
-  const lock = join(w.dir, "door.lock"), most = w.quietMs + 2 * w.readyMs + 60_000;
-  for (const t = Date.now(); ; await sleep(300)) {
-    try { mkdirSync(lock); break; } catch { try { if (Date.now() - statSync(lock).mtimeMs > most) rmSync(lock, { recursive: true, force: true }); } catch { /* just released */ } }
-    if (Date.now() - t > most) throw new Error("another change is still running");
+  if (step === "settle") {
+    try { writeFileSync(file, JSON.stringify({ state: "cancelled" }), { flag: "wx" }); return { state: "cancelled" } satisfies Settled; } catch { /* it has begun */ }
+    const r = JSON.parse(readFileSync(file, "utf8")) as Settled & { pid?: number };
+    if (r.state === "running") try { process.kill(r.pid!, 0); } catch { const again = JSON.parse(readFileSync(file, "utf8")) as Settled; return again.state === "running" ? { state: "error", error: "NOT-BACK: the change ended in the middle" } satisfies Settled : again; }
+    return r;
   }
-  try { return await act(step, w, list); } finally { rmSync(lock, { recursive: true, force: true }); }
+  try { writeFileSync(file, JSON.stringify({ state: "running", pid: process.pid }), { flag: "wx" }); } catch { throw new Error("called off"); }
+  const tell = (r: Settled): void => { writeFileSync(`${file}.new`, JSON.stringify(r)); renameSync(`${file}.new`, file); };
+  try {
+    const lock = join(w.dir, "door.lock"), most = longest(w);
+    for (const t = Date.now(); ; await sleep(300)) {
+      try { mkdirSync(lock); break; } catch { try { if (Date.now() - statSync(lock).mtimeMs > most) rmSync(lock, { recursive: true, force: true }); } catch { /* just released */ } }
+      if (Date.now() - t > most) throw new Error("another change is still running");
+    }
+    try {
+      for (const f of readdirSync(w.dir)) if (f.startsWith(RUN) && join(w.dir, f) !== file && Date.now() - statSync(join(w.dir, f)).mtimeMs > 86_400_000) rmSync(join(w.dir, f), { force: true });
+      const result = await act(step, w, list); tell({ state: "ok", result }); return result;
+    } finally { rmSync(lock, { recursive: true, force: true }); }
+  } catch (e) { tell({ state: "error", error: e instanceof Error ? e.message.split("\n")[0]! : "failed" }); throw e; }
 }
 
 async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Promise<unknown> {
@@ -49,17 +70,17 @@ async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Prom
   type Health = Awaited<ReturnType<typeof health>>;
   const namesIn = (text: string): string[] => Object.keys((JSON.parse((JSON.parse(text) as { payload: string }).payload) as { peers: object }).peers);
   /** Waits until the router admits every machine that is on the list, and those that were ready are ready again. Says what is missing. */
-  const until = async (ready: readonly string[], text: string, ms: number): Promise<string[]> => {
+  const until = async (ready: readonly string[], text: string, ms: number, some = false): Promise<string[]> => {
     let missing = ["the router"]; const names = namesIn(text);
     for (const t = Date.now(); Date.now() - t < ms; await sleep(300)) try {
-      const h = await health(); missing = [...ready.filter((n) => names.includes(n) && !h.ready.includes(n)), ...(!h.reads || h.refused.some((n) => names.includes(n)) ? ["the list"] : [])]; if (!missing.length) return [];
+      const h = await health(); missing = [...ready.filter((n) => names.includes(n) && !h.ready.includes(n)), ...(!h.reads || h.refused.some((n) => names.includes(n)) ? ["the list"] : []), ...(some && !h.ready.length ? ["every machine"] : [])]; if (!missing.length) return [];
     } catch { /* not up yet */ }
     return missing;
   };
   const quiet = async (): Promise<boolean> => { for (const t = Date.now(); Date.now() - t < w.quietMs; await sleep(50)) if ((await health()).busy.length === 0) return true; return false; };
   const restart = (): void => { execFileSync(w.restart[0]!, w.restart.slice(1).map((a) => a.replace("{uid}", String(process.getuid!()))), { stdio: "ignore", timeout: 30_000 }); };
   /** The settings first: the running router does not read them again, so nothing happens before the list and the restart follow. */
-  const swap = async (was: Health, settings: string, text: string): Promise<string[]> => { put(w.settings, settings); put(LIST, text); restart(); await sleep(1_000); return until(was.ready, text, w.readyMs); };
+  const swap = async (ready: readonly string[], settings: string, text: string): Promise<string[]> => { put(w.settings, settings); put(LIST, text); restart(); await sleep(1_000); return until(ready, text, w.readyMs, true); };
   const trial = (l: NewList, names: number): void => {
     const dir = mkdtempSync(join(tmpdir(), "signed-list-"));
     try {
@@ -86,14 +107,15 @@ async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Prom
       put(LIST, before); const still = await until([], before, 15_000); throw new Error(`not taken${still.length ? "; NOT-BACK" : ""}`);
     }
     case "change": {
-      const was = await health(); if (!was.ready.length) throw new Error("no machine is ready");
+      // When the list in use has ended or cannot be read, no machine is ready, and just then this has to work.
+      const was = await health(), dead = !was.reads || was.refused.some((n) => namesIn(before).includes(n)); if (!was.ready.length && !dead) throw new Error("no machine is ready");
       trial(list!, count(list!));
       // What was there before the very first change stays kept, however often this runs.
       if (!kept) { rmSync(at(KEPT), { recursive: true, force: true }); mkdirSync(at(KEPT), { mode: 0o700 }); copyFileSync(at(LIST), at(join(KEPT, LIST))); copyFileSync(at(w.settings), at(join(KEPT, w.settings))); writeFileSync(at(join(KEPT, "spki")), spki); }
       if (!await quiet()) throw new Error("busy");
-      let missing: string[]; try { missing = await swap(was, withSpki(settings, list!.spki), list!.text); } catch { missing = ["the restart"]; }
+      let missing: string[]; try { missing = await swap(was.ready, withSpki(settings, list!.spki), list!.text); } catch { missing = ["the restart"]; }
       if (!missing.length) return { ready: was.ready.length };
-      const still = await swap(was, settings, before).catch(() => ["the restart"]);
+      const still = await swap(was.ready, settings, before).catch(() => ["the restart"]); if (dead) throw new Error(`still stopped: ${missing.join(", ")}`);
       throw new Error(`not back: ${missing.join(", ")}${still.length ? `; NOT-BACK ${still.join(", ")}` : ""}`);
     }
     case "back": {
@@ -101,7 +123,7 @@ async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Prom
       if (kept.spki === spki && kept.list === before) return { restarted: false };
       trial({ text: kept.list, spki: kept.spki }, count({ text: kept.list, spki: kept.spki }));
       const was = await health(); if (!await quiet()) throw new Error("busy");
-      const missing = await swap(was, withSpki(settings, kept.spki), kept.list); if (missing.length) throw new Error(`NOT-BACK ${missing.join(", ")}`);
+      const missing = await swap(was.ready, withSpki(settings, kept.spki), kept.list); if (missing.length) throw new Error(`NOT-BACK ${missing.join(", ")}`);
       return { restarted: true };
     }
   }

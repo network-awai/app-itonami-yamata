@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -33,6 +33,7 @@ const listen = async (s: Server): Promise<number> => { await new Promise<void>((
 
 /** The real program of the router, with two made-up machines behind it, and a restart like that of launchd. */
 async function router(o: { signer?: Signer; signedAgoDays?: number } = {}) {
+  const ended = (o.signedAgoDays ?? 0) > GOOD_DAYS;
   const dir = mkdtempSync(join(tmpdir(), "signed-list-router-")), old = o.signer ?? throwawaySigner();
   const machine = createServer((_, s) => { s.setHeader("content-type", "application/json"); s.end(JSON.stringify({ status: "ok" })); }), m = await listen(machine);
   const free = createServer(), port = await listen(free); await new Promise((r) => free.close(r));
@@ -51,7 +52,7 @@ const c = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings"
   const restart = [process.execPath, "--experimental-strip-types", "--no-warnings", at("restart.mts")];
   const place: RouterPlace = { node: process.execPath, dir, settings: "fleet.json", port, restart, quietMs: 2_000, readyMs: 12_000 };
   await new Promise<void>((ok) => spawn(restart[0]!, restart.slice(1), { stdio: "ignore" }).on("close", () => ok()));
-  for (let i = 0; ; i++) { try { if ((await onRouter("look", place) as RouterLook).ready.length === 2) break; } catch { /* not yet */ } if (i > 60) throw new Error("the made-up router does not start"); await new Promise((r) => setTimeout(r, 200)); }
+  for (let i = 0; ; i++) { try { if ((await onRouter("look", place) as RouterLook).ready.length === (ended ? 0 : 2)) break; } catch { /* not yet */ } if (i > 60) throw new Error("the made-up router does not start"); await new Promise((r) => setTimeout(r, 200)); }
   return { dir, place, old, raw, at, restarts: () => readFileSync(at("restarts"), "utf8").length, look: async () => await onRouter("look", place) as RouterLook,
     done: async () => { try { process.kill(Number(readFileSync(at("pid"), "utf8")), "SIGKILL"); } catch { /* gone */ } machine.close(); machine.closeAllConnections(); await new Promise((r) => setTimeout(r, 100)); rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -116,13 +117,15 @@ test("on the router: a list that its program does not read is never put in place
 });
 
 /** Everything the owner's command touches, made up: a router, the three ways, launchd, Orca and gad's folder. */
-async function world(r: Router, o: { answers?: () => boolean } = {}) {
+async function world(r: Router, o: { answers?: () => boolean; job?: "silent" | "fails"; way?: string[]; names?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "signed-list-world-")), log = join(dir, "log");
   const model = createServer((q, s) => { q.resume(); s.statusCode = (o.answers?.() ?? true) ? 200 : 400; s.end(JSON.stringify({ choices: [{}] })); }), port = await listen(model);
-  for (const n of ["launchctl", "orca"]) { writeFileSync(join(dir, n), `#!/bin/sh\nprintf '%s ' ${n} "$@" >> '${log}'; echo >> '${log}'\n`); chmodSync(join(dir, n), 0o755); }
+  const said1 = o.job === "silent" ? ":" : `mkdir -p '${dir}/job'; printf '{"at":"%s","faults":[${o.job === "fails" ? '\"one: no answer\"' : ""}]}' "$(date -u -d '+1 second' +%Y-%m-%dT%H:%M:%S.000Z)" > '${dir}/job/state.json'`;
+  writeFileSync(join(dir, "launchctl"), `#!/bin/sh\ncase "$1" in\n  print) test -f '${dir}/on'; exit $?;;\n  bootstrap) touch '${dir}/on'; ${said1};;\n  bootout) rm -f '${dir}/on';;\nesac\necho launchctl "$@" >> '${log}'\n`);
+  writeFileSync(join(dir, "orca"), `#!/bin/sh\nprintf '%s ' orca "$@" >> '${log}'; echo >> '${log}'\n`); for (const n of ["launchctl", "orca"]) chmodSync(join(dir, n), 0o755);
   const here = [["/bin/sh", "-c"]], w: World = {
-    routers: [{ name: "one", ways: [["/nonexistent"], ...here], place: r.place }], asks: [{ name: "a", url: `http://127.0.0.1:${port}/` }, { name: "b", url: `http://127.0.0.1:${port}/`, inside: here, node: process.execPath }],
-    pauseMs: 50, notes: { ways: here, node: process.execPath, file: `notes-${port}/latest.json` }, job: { label: "made.up", dir: join(dir, "job"), agents: join(dir, "agents"), node: process.execPath, launchctl: join(dir, "launchctl") },
+    routers: [{ name: "one", ways: [["/nonexistent"], ...(o.way ? [o.way] : here)], place: r.place }], asks: [{ name: "a", url: `http://127.0.0.1:${port}/` }, { name: "b", url: `http://127.0.0.1:${port}/`, inside: here, node: process.execPath }],
+    pauseMs: 50, notes: { ways: here, node: process.execPath, file: `notes-${port}/latest.json` }, merged: [["/bin/cat", o.names ?? join(root, "signed-list/machines.json")]], job: { waitMs: 3_000, label: "made.up", dir: join(dir, "job"), agents: join(dir, "agents"), node: process.execPath, launchctl: join(dir, "launchctl") },
     warn: { orca: join(dir, "orca"), issue: "AWAI-0", mailTo: "nobody" } };
   const said: string[] = [], log0 = console.log;
   const call = async (command: string, run: Run, now?: () => number): Promise<{ code: number; text: string }> => { said.length = 0; console.log = (s: string) => { said.push(s); }; try { const code = await main(command, w, run, now); return { code, text: said.join("\n") }; } finally { console.log = log0; } };
@@ -133,10 +136,11 @@ test("the owner's line: look changes nothing, make does all of it, a second make
   const r = await router({ signedAgoDays: 77 }), o = await world(r), k = store(), before = readFileSync(r.at("fleet.json"), "utf8");
   try {
     const l = await o.call("look", k.run); assert.equal(l.code, 0, l.text); assert.match(l.text, /あと 1[23] 日/); assert.match(l.text, /何も変えていません/);
+    const none = await o.call("back", k.run); assert.equal(none.code, 0); assert.match(none.text, /戻すものはありませんでした/); rmSync(join(dirname(o.plist), "../log"), { force: true });
     assert.equal(k.items.size, 0); assert.equal(r.restarts(), 1); assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.equal(o.log(), ""); assert.ok(!existsSync(o.w.job.dir) && !existsSync(r.at("backups-pre-list")));
     const m = await o.call("make", k.run); assert.equal(m.code, 0, m.text); const now = await r.look(), spki = storedSigner(k.run).spki;
     assert.equal(now.spki, spki); assert.equal(readList(now.list, spki).version, 2); assert.equal(o.note().endSec, readList(now.list, spki).endSec); assert.equal(r.restarts(), 2);
-    for (const f of JOB_FILES) assert.equal(readFileSync(join(o.w.job.dir, f), "utf8"), readFileSync(join(root, f), "utf8")); assert.match(readFileSync(o.plist, "utf8"), /owner\.mts<\/string><string>renew</); assert.match(o.log(), /launchctl bootstrap/);
+    for (const f of JOB_FILES) assert.equal(readFileSync(join(o.w.job.dir, f), "utf8"), readFileSync(join(root, f), "utf8")); assert.match(readFileSync(o.plist, "utf8"), /owner\.mts<\/string><string>renew</); assert.match(o.log(), /launchctl bootstrap/); assert.match(m.text, /1 回目が動いたことを確かめました/);
     const secret = k.items.get(KEY_SERVICE)!; for (const t of [m.text, readFileSync(o.plist, "utf8"), o.log(), now.list, readFileSync(r.at("fleet.json"), "utf8")]) assert.ok(!t.includes(secret));
     const again = await o.call("make", k.run); assert.equal(again.code, 0, again.text); assert.equal(r.restarts(), 2); assert.equal((await r.look()).list, now.list);
     const b = await o.call("back", k.run); assert.equal(b.code, 0, b.text); assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.ok(!existsSync(o.plist)); assert.equal(k.items.get(KEY_SERVICE), secret, "the key stays");
@@ -146,7 +150,7 @@ test("the owner's line: look changes nothing, make does all of it, a second make
 test("the owner's line: when a way gives no answer afterwards, everything goes back; when it gave none before, nothing begins", async () => {
   let ok = true; const r = await router(), o = await world(r, { answers: () => ok || r.restarts() < 2 }), k = store(), before = readFileSync(r.at("fleet.json"), "utf8");
   try {
-    ok = false; const m = await o.call("make", k.run); assert.equal(m.code, 1, m.text); assert.match(m.text, /元のままです/); assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.equal((await r.look()).admitted, 2); assert.ok(!existsSync(o.plist));
+    ok = false; const m = await o.call("make", k.run); assert.equal(m.code, 1, m.text); assert.match(m.text, /前と同じ状態です/); assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.equal((await r.look()).admitted, 2); assert.ok(!existsSync(o.plist));
     const n = r.restarts(), again = await o.call("make", k.run); assert.equal(again.code, 1); assert.equal(r.restarts(), n);
   } finally { o.done(); await r.done(); }
 });
@@ -167,7 +171,7 @@ test("the daily job signs a list that is a week old, leaves a younger one alone,
 test("the daily job warns with a comment and a mail when fewer than ten days are left, once a day, also when the router does not answer", async () => {
   const k = store(); makeKey(k.run); const r = await router({ signedAgoDays: 81 }), o = await world(r); // the router knows another key
   try {
-    const a = await o.call("renew", k.run); assert.equal(a.code, 1); assert.match(o.log(), /orca linear comment add AWAI-0 .*あと 8 日/); assert.match(o.log(), /another key/); assert.match(o.log(), /orca orchestration send --from nobody --to nobody/);
+    const a = await o.call("renew", k.run); assert.equal(a.code, 1); assert.match(o.log(), /orca linear comment add AWAI-0 .*あと 8 日/); assert.match(o.log(), /another key/); assert.match(o.log(), /orca orchestration send --from nobody --to nobody/); assert.match(o.log(), /orca linear save-issue AWAI-0 --state Todo/);
     const first = o.log(); await o.call("renew", k.run); assert.equal(o.log(), first, "once a day");
     process.kill(Number(readFileSync(r.at("pid"), "utf8")), "SIGKILL"); await o.call("renew", k.run, () => Date.now() + DAY); assert.match(o.log().slice(first.length), /あと 7 日/, "the last known end counts");
     rmSync(join(o.w.job.dir, "state.json")); const second = o.log(); await o.call("renew", k.run); assert.match(o.log().slice(second.length), /期限が分かりません/);
@@ -177,4 +181,46 @@ test("the daily job warns with a comment and a mail when fewer than ten days are
 test("the deploy of the router does not put an older public half back", () => {
   const git = readFileSync(join(root, "deploy/dan-lan/fleet-dan-lan.json"), "utf8"), old = /"authoritySpki": "([^"]+)"/.exec(git)![1]!;
   assert.equal(sameListKey(git.replace('"port": 18230', '"port": 1'), git), true); assert.equal(sameListKey(git.replace(old, throwawaySigner().spki), git), false);
+});
+
+test("a step whose answer is lost is followed to its end, and one that has not begun is called off", async () => {
+  const r = await router(), k = store(), cut = join(r.dir, "cut");
+  // Hands a change to a process of its own and ends without a word, as a connection that breaks does.
+  writeFileSync(cut, `#!/bin/sh\nf=$(mktemp); cat > $f\nif grep -q '^try.*onRouter("change"' $f; then (setsid sh -c "$1" < $f > /dev/null 2>&1 &); exit 255; fi\nsh -c "$1" < $f\n`); chmodSync(cut, 0o755);
+  const o = await world(r, { way: [cut] });
+  try {
+    const m = await o.call("make", k.run); assert.equal(m.code, 0, m.text); assert.match(m.text, /つながりが切れました/); assert.equal((await r.look()).spki, storedSigner(k.run).spki); assert.equal(r.restarts(), 2);
+    assert.deepEqual(await onRouter("settle", r.place, null, "later"), { state: "cancelled" }); await assert.rejects(onRouter("back", r.place, null, "later"), /called off/); assert.equal(r.restarts(), 2);
+    writeFileSync(r.at("signed-list-run-dead.json"), JSON.stringify({ state: "running", pid: 2 ** 22 - 3 })); assert.match(JSON.stringify(await onRouter("settle", r.place, null, "dead")), /NOT-BACK/);
+  } finally { o.done(); await r.done(); }
+});
+
+test("a list that has already ended is repaired by the same line, and the daily job says at once that the machines are refused", async () => {
+  const r = await router({ signedAgoDays: 91 }), k = store(), o = await world(r);
+  try {
+    makeKey(k.run); const a = await o.call("renew", k.run); assert.equal(a.code, 1); assert.match(o.log(), /comment add AWAI-0 .*断っている/);
+    const l = await o.call("look", k.run); assert.equal(l.code, 0, l.text); assert.match(l.text, /断っています/);
+    const m = await o.call("make", k.run); assert.equal(m.code, 0, m.text); const now = await r.look(); assert.deepEqual([now.admitted, now.refused, now.ready.length], [2, [], 2]);
+    // A power cut between the two files: the new public half with the old list. The same line repairs that too.
+    writeFileSync(r.at("kekkai-netmap.signed.v2.json"), r.raw); const again = await o.call("make", k.run); assert.equal(again.code, 0, again.text); assert.deepEqual((await r.look()).refused, []);
+  } finally { o.done(); await r.done(); }
+});
+
+test("a renewal that does not run is not called a success, and names that are not merged are not signed", async () => {
+  for (const job of ["silent", "fails"] as const) {
+    const r = await router(), o = await world(r, { job }), k = store();
+    try { const m = await o.call("make", k.run); assert.equal(m.code, 1, m.text); assert.match(m.text, /作り直しがまだ動いていません/); assert.match(m.text, job === "silent" ? /has not reported/ : /one: no answer/); assert.doesNotMatch(m.text, /できました。\n/); assert.equal((await r.look()).spki, storedSigner(k.run).spki); } finally { o.done(); await r.done(); }
+  }
+  const r = await router(), o = await world(r, { names: "/dev/null" }), k = store();
+  try { const m = await o.call("make", k.run); assert.equal(m.code, 1); assert.match(m.text, /確認の済んだものと違います/); assert.equal(k.items.size, 0); assert.equal(r.restarts(), 1); } finally { o.done(); await r.done(); }
+});
+
+test("what the owner reads when the old state did not come back never says that it did", () => {
+  const source = readFileSync(join(root, "signed-list/owner.mts"), "utf8"), reasons = source.slice(source.indexOf("const REASONS"), source.indexOf("const day ="));
+  assert.ok(reasons.indexOf("NOT-BACK") > 0 && reasons.indexOf("NOT-BACK") < reasons.indexOf("/^not back/"));
+});
+
+test("the line does its work also through a link and from a read-only copy, and never ends without a word", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "signed-list-link-")), link = join(dir, "link.mts"); symlinkSync(join(root, "signed-list/owner.mts"), link);
+  try { const c = spawn(process.execPath, ["--no-warnings", link, "no-such-word"], { stdio: ["ignore", "pipe", "ignore"] }); let out = ""; c.stdout.on("data", (d) => { out += d; }); assert.equal(await new Promise((r) => c.on("close", r)), 2); assert.match(out, /look か back/); } finally { rmSync(dir, { recursive: true }); }
 });

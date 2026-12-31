@@ -69,8 +69,11 @@ node signed-list/owner.mts back   # the old list and the old public half, as lon
 - A new list from the same key needs no restart. The first list from a new key needs one, because the public half stands in
   `fleet-dan-lan.json`. After that first time, bring `authoritySpki` of the host into git; until then `deployed.mts deploy`
   refuses to copy the settings.
-- With fewer than ten days left the job writes on the issue and sends a mail. It also leaves the end date on gad
+- With fewer than ten days left the job writes on the issue, opens it again and sends a mail to the bot. It also leaves the end date on gad
   (`~/.local/state/awai-signed-list/latest.json`), so that gad can warn while the Mac is closed.
+- Refused machines are told at once, whatever the date says.
+- The key is an item in the login key store. Like every item that `security` makes, any program of this login can read it
+  without a question. That gives little new power: the same login can already change the settings on the router's machine.
 - Who is on the list stands in `signed-list/machines.json`. To add or remove a machine, change it, merge, and run the second
   line again. The router does not refuse an older list that somebody puts back by hand before its end.
 
