@@ -38,7 +38,7 @@ export interface World {
   readonly job: { readonly waitMs: number; readonly label: string; readonly dir: string; readonly agents: string; readonly node: string; readonly launchctl: string };
   readonly warn: { readonly orca: string; readonly issue: string; readonly mailTo: string };
 }
-const SSH = ["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15"], NODE22 = "/opt/itonami-node-v22.23.3/bin/node", GAD: Way = [...SSH, "gad@gad"];
+export const SSH = ["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15"], NODE22 = "/opt/itonami-node-v22.23.3/bin/node", GAD: Way = [...SSH, "gad@gad"];
 const here = dirname(fileURLToPath(import.meta.url)), MERGED = join(homedir(), "github/network-awai/app-itonami-yamata");
 export const REAL: World = {
   routers: [{ name: "dan", ways: [[...SSH, "dan-lan"], [...SSH, "-J", "gad@gad", "dan-lan"]], place: { node: "/opt/homebrew/bin/node", dir: "~/Library/Application Support/MurakumoInference/router", settings: "fleet-dan-lan.json", port: 18230, restart: ["launchctl", "kickstart", "-k", "gui/{uid}/network.awai.yamata.router"], quietMs: 300_000, readyMs: 120_000 } }],
@@ -57,7 +57,7 @@ export const JOB_FILES = ["kekkai-gate.mts", "signed-list/list.mts", "signed-lis
 const say = (s: string): void => { console.log(s); }, words = (e: unknown): string => (e instanceof Error ? e.message.split("\n")[0]! : "failed");
 
 /** Sends a program over a connection and gets its one line of JSON. Its own process group: Ctrl-C here does not cut a step in half. */
-function send(way: Way, node: string, program: string, call: string, limitMs: number): Promise<unknown> {
+export function send(way: Way, node: string, program: string, call: string, limitMs: number): Promise<unknown> {
   return new Promise((ok, no) => {
     const c = spawn(way[0]!, [...way.slice(1), `'${node}' --experimental-strip-types --no-warnings --input-type=module-typescript -`], { detached: true, stdio: ["pipe", "pipe", "pipe"] });
     let out = ""; const late = setTimeout(() => { c.kill("SIGKILL"); no(new Error("no answer in time")); }, limitMs);
@@ -71,7 +71,7 @@ function send(way: Way, node: string, program: string, call: string, limitMs: nu
     c.stdin.end(`${program}\ntry { console.log(JSON.stringify({ ok: await ${call} })); } catch (e) { console.log(JSON.stringify({ error: e instanceof Error ? e.message.split("\\n")[0] : "failed" })); }\nprocess.exit(0);\n`);
   });
 }
-function wayTo(ways: readonly Way[]): Way {
+export function wayTo(ways: readonly Way[]): Way {
   for (const w of ways) try { execFileSync(w[0]!, [...w.slice(1), "true"], { stdio: "ignore", timeout: 30_000 }); return w; } catch { /* the next */ }
   throw new Error("no way to the machine");
 }

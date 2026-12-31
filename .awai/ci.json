@@ -43,6 +43,10 @@
           "run": "node --test orca-gateway/ssh-route.test.mts"
         },
         {
+          "id": "second-router",
+          "run": "node --test second-router/keys.test.mts"
+        },
+        {
           "id": "signed-list",
           "run": "node --test signed-list/signed-list.test.mts"
         }
