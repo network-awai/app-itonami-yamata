@@ -71,9 +71,9 @@ node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes 
 - The keys come from one line that the owner runs once on this Mac: `node second-router/keys.mts` (`look` changes nothing,
   `back` takes them back). It makes levi's own key, lets it into the other seven Macs and gad for one port each, and makes
   the tunnel, the private connection and the API's secret at Cloudflare. It starts nothing.
-- A line in `authorized_keys` limits ports, not socket files. On gad the key would reach Docker, so sshd on gad has to refuse
-  socket files for the routers first (`AllowStreamLocalForwarding no`, needs root). The program tries it and takes everything
-  back when the key is let in. On the seven Macs the socket files of the user `node` stay in reach, as for dan's key.
+- `permitopen` in the line also keeps the key from the socket files that are there. The program tries this on gad and takes
+  everything back when the key is let in. The line does not stop the key from making new ones; only sshd's
+  `AllowStreamLocalForwarding no` does.
 - Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
 
 ### The signed list of the machines

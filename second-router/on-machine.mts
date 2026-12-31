@@ -68,7 +68,7 @@ export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
       const reaches = (t: Target): Promise<boolean> => t.open
         ? ask1(t, ["-W", `127.0.0.1:${t.open}`], (_, out) => (out.length < 7 ? null : out.startsWith("HTTP/1.")), "GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
         : ask1(t, ["-N", "-R", `127.0.0.1:${t.offer}:127.0.0.1:1`], (log) => (log.includes(`remote forward success for: listen 127.0.0.1:${t.offer}`) ? true : null));
-      // permitopen and permitlisten say nothing about socket files (OpenSSH, channels.c). Only a refusal in words counts as closed.
+      // permitopen keeps the key from socket files too. This proves it for this line: only a refusal in words counts as closed.
       const shut = async (t: Target, file: string): Promise<boolean> => {
         const port = await new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); });
         let asked = false;

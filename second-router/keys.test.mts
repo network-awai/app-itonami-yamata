@@ -67,7 +67,9 @@ test("look changes nothing, make makes every part once, back takes every part aw
     const password = readFileSync(l.inside("levi", "origin-token"), "utf8"); assert.match(password, /^[0-9a-f]{64}$/); assert.equal(l.cloud.secrets.get("MURAKUMO_MINI_FLEET_2_ORIGIN_TOKEN"), password); assert.equal(readFileSync(l.inside("levi", "cloudflare-tunnel-token"), "utf8"), "made-up-tunnel-token");
     assert.deepEqual(l.cloud.services[0]!.body, { type: "http", name: REAL.cloudflare.name, http_port: 18230, host: { ipv4: "127.0.0.1", network: { tunnel_id: "t-1" } } });
     assert.equal(l.keys("jacob"), `${OTHERS}\nfrom="at-levi",restrict,port-forwarding,permitopen="127.0.0.1:18235",permitlisten="127.0.0.1:1",command="/usr/bin/false" ssh-ed25519 AAAAnewkey ${REAL.mark}\n`);
-    assert.match(l.keys("gad"), /permitopen="127\.0\.0\.1:1",permitlisten="127\.0\.0\.1:18332"/); assert.equal(l.keys("levi"), OTHERS);
+    assert.ok(l.keys("gad").endsWith(`\nfrom="at-levi",restrict,port-forwarding,permitopen="127.0.0.1:1",permitlisten="127.0.0.1:18332",command="/usr/bin/false" ssh-ed25519 AAAAnewkey ${REAL.mark}\n`));
+    // Each of the six limits closes something of its own: without command= the key runs programs, without permitopen= it reaches every port and socket file.
+    for (const m of [...REAL.others, "gad"]) { const ours = l.keys(m).split("\n").find((x) => x.endsWith(REAL.mark))!; for (const limit of [/^from="at-levi",/, /,restrict,/, /,port-forwarding,/, /,permitopen="127\.0\.0\.1:\d+",/, /,permitlisten="127\.0\.0\.1:\d+",/, /,command="\/usr\/bin\/false" /]) assert.match(ours, limit, m); } assert.equal(l.keys("levi"), OTHERS);
     const tunnels = parseTunnels(readFileSync(l.inside("levi", "tunnels-levi-lan.json"), "utf8")); assert.equal(tunnels.length, 7); for (const t of tunnels) assert.equal(t.host, `at-${t.node}`);
     const door = parseDoor(readFileSync(l.inside("levi", "door.json"), "utf8")); assert.equal(door.offer!.port, 18332); assert.equal(door.sha256, "a".repeat(64)); assert.equal(readFileSync(l.inside("levi", "known_hosts"), "utf8").trim().split("\n").length, 8); assert.match(readFileSync(l.inside("levi", "known_hosts"), "utf8"), /^at-gad ssh-ed25519 AAAAhostgad$/m);
     for (const secret of [password, "made-up-tunnel-token", "made-up-token", "private half", "at-"]) assert.ok(!m.text.includes(secret), secret); assert.ok(!l.calls.join().includes(password));
@@ -84,7 +86,7 @@ test("whatever step fails, everything is as before", async () => {
 
 test("a key that reaches a socket file on gad is taken back at once, whichever of them it is", async () => {
   assert.deepEqual(CLOSED_ON_GAD, ["/run/docker.sock", "/run/dbus/system_bus_socket"]);
-  for (const wide of CLOSED_ON_GAD) { const l = await lab({ wide }); try { const m = await l.call("make"); assert.equal(m.code, 1, m.text); assert.match(m.text, /Docker にも届いてしまう/); assert.match(m.text, /（socket files: gad）/); assert.match(m.text, /すべて前のままです/); assert.ok(l.calls.every((c) => c.startsWith("GET ") || c.startsWith("DELETE "))); l.untouched(); } finally { l.done(); } }
+  for (const wide of CLOSED_ON_GAD) { const l = await lab({ wide }); try { const m = await l.call("make"); assert.equal(m.code, 1, m.text); assert.match(m.text, /許していないところ/); assert.match(m.text, /（socket files: gad）/); assert.match(m.text, /すべて前のままです/); assert.ok(l.calls.every((c) => c.startsWith("GET ") || c.startsWith("DELETE "))); l.untouched(); } finally { l.done(); } }
 });
 
 test("a lost levi or an ended sign-in does not keep the key alive on the other machines", async () => {

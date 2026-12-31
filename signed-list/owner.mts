@@ -71,7 +71,7 @@ export function send(way: Way, node: string, program: string, call: string, limi
     c.stdin.end(`${program}\ntry { console.log(JSON.stringify({ ok: await ${call} })); } catch (e) { console.log(JSON.stringify({ error: e instanceof Error ? e.message.split("\\n")[0] : "failed" })); }\nprocess.exit(0);\n`);
   });
 }
-export function wayTo(ways: readonly Way[]): Way {
+function wayTo(ways: readonly Way[]): Way {
   for (const w of ways) try { execFileSync(w[0]!, [...w.slice(1), "true"], { stdio: "ignore", timeout: 30_000 }); return w; } catch { /* the next */ }
   throw new Error("no way to the machine");
 }

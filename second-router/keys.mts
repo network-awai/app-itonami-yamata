@@ -11,15 +11,14 @@
  *     no shell, and only from levi's address
  *   - at Cloudflare: a tunnel for levi, a private connection to its router, and the same password as a secret of the API
  *
- * What such a line cannot close: OpenSSH limits only ports with it, not socket files. On gad that would be Docker, which is as
- * good as root, so sshd there has to refuse socket files (AllowStreamLocalForwarding no, a step for root). This program tries
- * it with the new key and takes everything back when it is let in. On the seven Macs the key can reach the socket files of
- * the user `node`, as the key of the first router can today. There that user is no administrator without a password.
+ * permitopen in such a line also keeps the key from every socket file that is there (OpenSSH, channel_connect_to_path; tried on
+ * 1 January 2027 in a container). This program tries that on gad with the new key and takes everything back when it is let in.
+ * The line does not keep the key from making new socket files as that user; only AllowStreamLocalForwarding no in sshd does.
  *
  * The key is made on levi and stays there. The two passwords pass through this program's memory and go on over stdin or
  * HTTPS. Neither they nor an address is printed. Without a new version of the API nobody asks the second router.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { filesOf, parseTunnels } from "../dan-fleet-supervisor.mts";
 import { parseDoor } from "../door.mts";
 import { LAUNCH_AGENT_LABEL } from "../names.mts";
-import { GAD, NODE22, send, SSH, wayTo } from "../signed-list/owner.mts";
+import { GAD, NODE22, send, SSH } from "../signed-list/owner.mts";
 import type { Ask, Facts, Place, Target } from "./on-machine.mts";
 
 type Way = readonly string[];
@@ -55,7 +54,7 @@ export const REAL: World = {
   place: () => ({}),
   dir: "~/Library/Application Support/MurakumoInference/router", mark: "murakumo-fleet-831-levi", gadPort: 18332,
   cloudflare: {
-    api: "https://api.cloudflare.com/client/v4", account: "com-junkawasaki", name: "murakumo-mini-fleet-831-levi", worker: "local-murakumo", secret: "MURAKUMO_MINI_FLEET_2_ORIGIN_TOKEN",
+    api: "https://api.cloudflare.com/client/v4", account: "cloud-kotoba", name: "murakumo-mini-fleet-831-levi", worker: "local-murakumo", secret: "MURAKUMO_MINI_FLEET_2_ORIGIN_TOKEN",
     token: () => tokenIn(execFileSync("/opt/homebrew/bin/wrangler", ["auth", "token", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, env: WRANGLER_ENV })),
   },
 };
@@ -64,14 +63,20 @@ export const NAMES = ["ssh-key", "ssh-key.pub", "origin-token", "known_hosts", f
 const here = dirname(fileURLToPath(import.meta.url)), say = (s: string): void => { console.log(s); }, words = (e: unknown): string => (e instanceof Error ? e.message.split("\n")[0]! : "failed");
 const REASONS: readonly [RegExp, string][] = [
   [/^half there/, "前に途中で止まったものが残っています。同じ行の最後に back を付けて片付けてから、もう一度実行してください。"], [/^in use/, "2 つ目のルーターがもう使われています。先に担当が止める必要があります。"], [/router (still )?runs there/, "levi でルーターが動いています。先に担当が止める必要があります。"],
-  [/^socket files: /, "levi の鍵で gad の Docker にも届いてしまうことが分かりました。先に、gad の設定を 1 つ変える必要があります（担当が用意した、gad の管理者の 1 行です）。"],
+  [/^socket files: /, "levi の鍵が、gad で許していないところ（ソケットファイル）にも届きました。担当が gad の設定を直す必要があります。"],
   [/^refused: /, "levi の新しい鍵で入れない機械がありました。"], [/^cloudflare sign-in/, "この Mac の Cloudflare のログインが切れています。wrangler login を実行してから、もう一度お試しください。"], [/^cloudflare/, "Cloudflare が受け付けませんでした。"], [/no way to|no answer/, "相手の機械につながりませんでした。"],
 ];
 
+/** The first way that works. All machines are tried at the same time; one after the other took minutes away from home. */
+async function wayTo(ways: readonly Way[]): Promise<Way> {
+  for (const way of ways) if (await new Promise<boolean>((done) => { execFile(way[0]!, [...way.slice(1), "true"], { timeout: 40_000 }, (e) => done(!e)).stdin?.end(); })) return way;
+  throw new Error("no way to the machine");
+}
+
 export async function main(command: string, w: World): Promise<number> {
-  const program = readFileSync(join(here, "on-machine.mts"), "utf8"), all = [...w.others, "gad"], ways = new Map<string, Way>(), { cloudflare: cf } = w;
+  const program = readFileSync(join(here, "on-machine.mts"), "utf8"), all = [...w.others, "gad"], ways = new Map<string, Promise<Way>>(), { cloudflare: cf } = w;
   const on = async (m: string, ask: Ask): Promise<any> => {
-    try { let way = ways.get(m); if (!way) ways.set(m, way = wayTo(w.ways(m))); return await send(way, w.node(m), program, `onMachine(${JSON.stringify(ask)}, ${JSON.stringify(w.place(m))})`, 90_000); }
+    try { let way = ways.get(m); if (!way) ways.set(m, way = wayTo(w.ways(m))); return await send(await way, w.node(m), program, `onMachine(${JSON.stringify(ask)}, ${JSON.stringify(w.place(m))})`, 90_000); }
     catch (e) { throw new Error(`${words(e)} (${m})`); }
   };
   let token = "", account = "";
