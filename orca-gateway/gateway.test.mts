@@ -153,7 +153,8 @@ describe("orca local gateway process (stub upstream, no egress)", () => {
       assert.equal(r.headers.get("x-yamata-route"), "murakumo.cloud", header);
       await r.body?.cancel();
     }
-    const h = (await (await fetch(`${base}/health`)).json()) as { legacy_names: Record<string, number> };
+    const h = (await (await fetch(`${base}/health`)).json()) as { legacy_names: Record<string, number>; route_prefer: string[] };
+    assert.deepEqual(h.route_prefer, ["public"], "without a line to the router it can go outside, so it does not name the word closed");
     assert.deepEqual(h.legacy_names, { MURAKUMO_DAN_SSH_HOST: 1, "x-murakumo-route-prefer": 1 });
   });
 });
