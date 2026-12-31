@@ -6,7 +6,7 @@ import { SshRouteSelector, sshRoutes } from "./ssh-route.mts";
 
 describe("ssh routes to the router host", () => {
   it("tries the direct route first, then the jump host", () => {
-    assert.deepEqual(sshRoutes("dan-lan").map((r) => r.args), [["dan-lan"], ["-J", "gad", "dan-lan"]]);
+    assert.deepEqual(sshRoutes("dan-lan").map((r) => r.args), [["dan-lan"], ["-J", "gad@gad", "dan-lan"]]);
     assert.deepEqual(sshRoutes("dan-lan", "none").map((r) => r.name), ["direct"]);
   });
 
