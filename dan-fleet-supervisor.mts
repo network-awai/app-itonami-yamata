@@ -9,12 +9,14 @@
  * Host-local files next to this one (none in git):
  *   tunnels-dan-lan.json  LAN tunnel targets (shape: deploy/dan-lan/tunnels-dan-lan.example.json)
  *   fleet-dan-lan.json    router config (committed copy: deploy/dan-lan/fleet-dan-lan.json)
+ *   door.json             optional: a second way in for one other machine (door.mts); no secret, only a digest
  *   origin-token, ssh-key, known_hosts  secrets, read by path only
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadDoor, type Door } from "./door.mts";
 import { startRouterService } from "./router-service.mts";
 
 export interface TunnelSpec {
@@ -50,14 +52,26 @@ export function parseTunnels(text: string): readonly TunnelSpec[] {
   });
 }
 
+/** The door beside the supervisor. One that cannot be read stays shut; the router starts without it. */
+export function doorIn(dir: string): { readonly file: string; readonly door: Door } | null {
+  const file = join(dir, "door.json");
+  if (!existsSync(file)) return null;
+  try {
+    return { file, door: loadDoor(file) };
+  } catch (err) {
+    console.error(JSON.stringify({ event: "door_not_read", reason: err instanceof Error ? err.message : "error" }));
+    return null;
+  }
+}
+
 async function main(): Promise<void> {
   const tunnels = parseTunnels(readFileSync(join(root, "tunnels-dan-lan.json"), "utf8"));
   const forwards = new Set<ChildProcess>();
   const pending = new Set<NodeJS.Timeout>();
   let closing = false;
 
-  function connectTunnel(spec: TunnelSpec): void {
-    if (closing) return;
+  function connect(node: string, forward: readonly string[], target: string, wanted: () => boolean = () => true): void {
+    if (closing || !wanted()) return;
     const child = spawn(
       "/usr/bin/ssh",
       [
@@ -82,19 +96,18 @@ async function main(): Promise<void> {
         "-i",
         sshKey,
         "-N",
-        "-L",
-        `127.0.0.1:${spec.localPort}:127.0.0.1:${spec.remotePort}`,
-        `${spec.user}@${spec.host}`,
+        ...forward,
+        target,
       ],
       { stdio: ["ignore", "ignore", "ignore"] },
     );
     forwards.add(child);
     const retry = (): void => {
       if (!forwards.delete(child) || closing) return;
-      console.error(JSON.stringify({ event: "peer_forward_unavailable", node: spec.node }));
+      console.error(JSON.stringify({ event: "peer_forward_unavailable", node }));
       const timer = setTimeout(() => {
         pending.delete(timer);
-        connectTunnel(spec);
+        connect(node, forward, target, wanted);
       }, 5000);
       pending.add(timer);
     };
@@ -103,7 +116,13 @@ async function main(): Promise<void> {
   }
 
   for (const spec of tunnels) {
-    connectTunnel(spec);
+    connect(spec.node, ["-L", `127.0.0.1:${spec.localPort}:127.0.0.1:${spec.remotePort}`], `${spec.user}@${spec.host}`);
+  }
+  // Once the file is gone the line is not opened again. This machine opens the connection and offers the door over it, so the other one needs no sign-in here.
+  const way = doorIn(root);
+  if (way?.door.offer) {
+    const { user, host, port } = way.door.offer;
+    connect("door", ["-R", `127.0.0.1:${port}:127.0.0.1:${way.door.port}`], `${user}@${host}`, () => existsSync(way.file));
   }
 
   await new Promise<void>((resolveWait) => {
@@ -115,6 +134,7 @@ async function main(): Promise<void> {
     join(root, "fleet-dan-lan.json"),
     "--token-file",
     join(root, "origin-token"),
+    ...(way ? ["--door", way.file] : []),
   ]);
 
   function stop(): void {

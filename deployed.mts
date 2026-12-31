@@ -41,6 +41,7 @@ export const deployedFiles: readonly DeployedFile[] = [
   { repoPath: "dan-fleet-supervisor.mts", hostPath: `${ROUTER_DIR}/dan-fleet-supervisor.mts` },
   { repoPath: "router-service.mts", hostPath: `${ROUTER_DIR}/router-service.mts` },
   { repoPath: "router.mts", hostPath: `${ROUTER_DIR}/router.mts` },
+  { repoPath: "door.mts", hostPath: `${ROUTER_DIR}/door.mts` },
   { repoPath: "kekkai-gate.mts", hostPath: `${ROUTER_DIR}/kekkai-gate.mts` },
   { repoPath: "node-7735hs.mts", hostPath: `${ROUTER_DIR}/node-7735hs.mts` },
   { repoPath: "deploy/dan-lan/fleet-dan-lan.json", hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
@@ -65,7 +66,7 @@ export const ROUTER_LOG = `${ROUTER_DIR}/service.stdout.log`;
  * Host-local, not secret, not in git: LAN tunnel targets. Its shape is
  * deploy/dan-lan/tunnels-dan-lan.example.json (documentation addresses).
  */
-export const hostLocalFiles: readonly string[] = ["tunnels-dan-lan.json", "kekkai-netmap.signed.v2.json"];
+export const hostLocalFiles: readonly string[] = ["tunnels-dan-lan.json", "kekkai-netmap.signed.v2.json", "door.json"];
 
 /**
  * Host files with secrets: they stay on the host and are never read by tools here.
@@ -149,7 +150,8 @@ function sshOk(...args: string[]): boolean {
 }
 
 function hostSha256(paths: readonly string[]): Map<string, string> {
-  const out = ssh("shasum", "-a", "256", ...paths.map((p) => `'${p}'`));
+  // A file the host does not have yet is left out of the map; shasum then ends with 1.
+  const out = ssh("shasum", "-a", "256", ...paths.map((p) => `'${p}'`), "2>/dev/null", "||", "true");
   const map = new Map<string, string>();
   for (const line of out.trim().split("\n")) {
     const m = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
@@ -220,7 +222,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     const files = deployedFiles.filter((f) => plan.files.some((p) => p.repoPath === f.repoPath));
     const backup = `${ROUTER_DIR}/backups-pre-${digest.slice(0, 12)}`;
     ssh("mkdir", "-p", `'${backup}'`);
-    for (const f of files) ssh("cp", "-p", `'${f.hostPath}'`, `'${backup}/'`);
+    const isNew = (f: DeployedFile): boolean => plan.files.some((p) => p.repoPath === f.repoPath && p.from === "missing");
+    for (const f of files) if (!isNew(f)) ssh("cp", "-p", `'${f.hostPath}'`, `'${backup}/'`);
     let lanes = 0;
     try {
       for (const f of files) {
@@ -230,7 +233,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       lanes = await restart(before);
       if (lanes < before) throw new Error(`only ${lanes} of ${before} lanes came back`);
     } catch (e) {
-      for (const f of files) ssh("cp", "-p", `'${backup}/${f.hostPath.split("/").at(-1)}'`, `'${f.hostPath}'`);
+      for (const f of files) isNew(f) ? ssh("rm", "-f", `'${f.hostPath}'`) : ssh("cp", "-p", `'${backup}/${f.hostPath.split("/").at(-1)}'`, `'${f.hostPath}'`);
       console.error(`${(e as Error).message}; the backup is restored, ${await restart(before)} of ${before} lanes ready`);
       process.exit(1);
     }

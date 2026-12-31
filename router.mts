@@ -17,6 +17,7 @@
  *     x-murakumo-* names are accepted and sent during the window (names.mts)
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { doorDigest, doorHealth } from "./door.mts";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -101,6 +102,8 @@ export interface FleetRouterOptions {
   now?: () => number;
   fetchImpl?: typeof fetch;
   autoProbe?: boolean;
+  /** A second way in for one other machine, with a key and a port of its own (door.mts). */
+  door?: { readonly port: number; readonly file: string };
 }
 
 export interface PeerLaneHealth {
@@ -1104,9 +1107,9 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
     }
   }
 
-  const server = createServer((req, res) => {
+  const answering = (accepts: (header: string | undefined) => boolean, atDoor: boolean) => (req: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
-      if (!verifyBearerTokenDigest(req.headers.authorization, expectedDigest)) {
+      if (!accepts(req.headers.authorization)) {
         sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
         return;
       }
@@ -1126,7 +1129,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
           return;
         }
         const report = getHealthReport();
-        sendJson(res, report.statusCode, report.body);
+        sendJson(res, report.statusCode, atDoor ? doorHealth(report.body) : report.body);
         return;
       }
 
@@ -1141,7 +1144,15 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
 
       sendJson(res, 404, { error: "not_found" });
     })();
-  });
+  };
+  const server = createServer(answering((h) => verifyBearerTokenDigest(h, expectedDigest), false));
+  // The door never takes the router's own token, and the router's port never takes the key of the door.
+  const doorServer = options.door
+    ? createServer(answering((h) => {
+        const digest = doorDigest(options.door!.file);
+        return digest !== null && !digest.equals(expectedDigest) && verifyBearerTokenDigest(h, digest);
+      }, true))
+    : null;
 
   return {
     server,
@@ -1161,6 +1172,16 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
           resolveListen();
         });
       });
+      // Always loopback, whatever the router itself is bound to. A door that cannot open does not stop the router.
+      if (doorServer) {
+        await new Promise<void>((settled) => {
+          doorServer.once("error", (err) => {
+            console.error(JSON.stringify({ event: "door_not_open", reason: (err as NodeJS.ErrnoException).code ?? "error" }));
+            settled();
+          });
+          doorServer.listen(options.door!.port, "127.0.0.1", settled);
+        });
+      }
       const addr = server.address() as AddressInfo;
       return {
         host: addr.address,
@@ -1172,6 +1193,10 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       if (probeTimer !== null) {
         clearInterval(probeTimer);
         probeTimer = null;
+      }
+      if (doorServer?.listening) {
+        doorServer.closeIdleConnections?.();
+        await new Promise<void>((closed) => doorServer.close(() => closed()));
       }
       if (!server.listening) return;
       server.closeIdleConnections?.();

@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadDoor } from "./door.mts";
 import { readEnv, ROUTER_ENV } from "./names.mts";
 import {
   PINNED_KEKKAI_AUTHORITY_SPKI,
@@ -30,6 +31,7 @@ export interface ServiceCliOptions {
   host?: string;
   port?: number;
   tokenFile?: string;
+  doorFile?: string;
   kekkaiGatePath?: string;
   kekkaiAuthoritySpki?: string;
   kekkaiRequireSignature?: boolean;
@@ -46,6 +48,7 @@ export function parseServiceArgs(
   const envPort = readEnv(env, ROUTER_ENV.port);
   let port: number | undefined = envPort !== undefined ? Number(envPort) : undefined;
   let tokenFile: string | undefined = readEnv(env, ROUTER_ENV.tokenFile);
+  let doorFile: string | undefined;
   let kekkaiGatePath: string | undefined = env.MURAKUMO_KEKKAI_GATE_PATH;
   let kekkaiAuthoritySpki: string | undefined = env.MURAKUMO_KEKKAI_AUTHORITY_SPKI;
   let kekkaiRequireSignature = env.MURAKUMO_KEKKAI_REQUIRE_SIGNATURE === "true";
@@ -70,6 +73,8 @@ export function parseServiceArgs(
       tokenFile = argv[++i]!;
     } else if (arg.startsWith("--token-file=")) {
       tokenFile = arg.slice("--token-file=".length);
+    } else if (arg === "--door" && i + 1 < argv.length) {
+      doorFile = argv[++i]!;
     } else if (arg === "--kekkai-gate" && i + 1 < argv.length) {
       kekkaiGatePath = argv[++i]!;
     } else if (arg.startsWith("--kekkai-gate=")) {
@@ -105,6 +110,7 @@ export function parseServiceArgs(
     host,
     port,
     tokenFile,
+    doorFile,
     kekkaiGatePath,
     kekkaiAuthoritySpki,
     kekkaiRequireSignature: kekkaiRequireSignature ? true : undefined,
@@ -148,6 +154,7 @@ export function buildRouterOptionsFromServiceCli(
     kekkaiGate,
     peers: topology.peers,
     limits: topology.limits,
+    door: cli.doorFile ? { port: loadDoor(cli.doorFile).port, file: cli.doorFile } : undefined,
     authTokenFile: cli.tokenFile,
     authToken: cli.tokenFile ? undefined : readEnv(env, ROUTER_ENV.token),
     authTokenSha256: cli.tokenFile ? undefined : readEnv(env, ROUTER_ENV.tokenSha256),
@@ -172,6 +179,7 @@ export async function startRouterService(
           "  --host <addr>        Bind host override (default: config.host or 127.0.0.1)",
           "  --port <num>         Bind port override (default: config.port or 18230)",
           "  --token-file <path>  File containing Bearer origin token (or env YAMATA_ROUTER_TOKEN_FILE)",
+          "  --door <path>        A second way in for one other machine (door.mts)",
           "  --validate-only      Validate topology JSON and exit without starting HTTP server",
         ].join("\n"),
       );
