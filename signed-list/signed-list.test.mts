@@ -32,14 +32,14 @@ const portOf = (s: Server): number => (s.address() as AddressInfo).port;
 const listen = async (s: Server): Promise<number> => { await new Promise<void>((r) => s.listen(0, "127.0.0.1", r)); return portOf(s); };
 
 /** The real program of the router, with two made-up machines behind it, and a restart like that of launchd. */
-async function router(o: { signer?: Signer; signedAgoDays?: number } = {}) {
+async function router(o: { signer?: Signer; signedAgoDays?: number; keepNewest?: boolean } = {}) {
   const ended = (o.signedAgoDays ?? 0) > GOOD_DAYS;
   const dir = mkdtempSync(join(tmpdir(), "signed-list-router-")), old = o.signer ?? throwawaySigner();
   const machine = createServer((_, s) => { s.setHeader("content-type", "application/json"); s.end(JSON.stringify({ status: "ok" })); }), m = await listen(machine);
   const free = createServer(), port = await listen(free); await new Promise((r) => free.close(r));
   for (const f of ["router-service.mts", "router.mts", "door.mts", "names.mts", "kekkai-gate.mts", "node-7735hs.mts"]) copyFileSync(join(root, f), join(dir, f));
   const settings = { schemaVersion: 1, routerId: "made-up", host: "127.0.0.1", port, defaultTierPolicy: "any",
-    kekkaiGate: { enabled: true, selfNodeId: "dan", snapshotPath: join(dir, "kekkai-netmap.signed.v2.json"), format: "signed-netmap-v2", requireSignature: true, authoritySpki: old.spki, clockSkewSec: 300 },
+    kekkaiGate: { enabled: true, selfNodeId: "dan", snapshotPath: join(dir, "kekkai-netmap.signed.v2.json"), format: "signed-netmap-v2", requireSignature: true, authoritySpki: old.spki, clockSkewSec: 300, ...(o.keepNewest ? { keepNewest: true } : {}) },
     limits: { probeIntervalMs: 200, probeTimeoutMs: 1_000, staleAfterMs: 5_000 },
     peers: ["dan", "joseph"].map((node) => ({ node, baseUrl: `http://127.0.0.1:${m}`, hardwareClass: "mac-mini-m4", engine: "llama-server", transport: "local", healthPath: "/health", models: ["qwen4-35b-a3b"], laneName: "qwen4-35b-a3b", tier: "interactive", maxContext: 4096, maxConcurrent: 1, enabled: true })) };
   const at = (n: string): string => join(dir, n), raw = signedList(MACHINES, 1, old, Date.now() - (o.signedAgoDays ?? 0) * DAY);
@@ -251,6 +251,25 @@ test("a router that keeps the newest list goes on with it when an older one come
     put(signedList(base, 1, other, Date.now())); assert.equal(gate({ spki: other.spki }).evaluateNode(gone).allowed, true, "a new key begins anew");
     assert.ok(nextVersion(2, Date.now()) > 1_700_000_000); assert.equal(nextVersion(9e9, Date.now()), 9e9 + 1);
   } finally { console.error = error; rmSync(dir, { recursive: true }); }
+});
+
+test("when the copy cannot be written, an older list still does not count while the router runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "signed-list-memory-")), path = join(dir, "list.json"), s = throwawaySigner(), base = JSON.parse(readFileSync(join(root, "signed-list/machines.json"), "utf8")) as Machines, gone = base.peers[0]!, error = console.error, said: string[] = []; console.error = (x: string) => { said.push(x); };
+  try {
+    mkdirSync(`${path}.newest.new`); const g = new KekkaiGateTracker({ enabled: true, snapshotPath: path, format: "signed-netmap-v2", requireSignature: true, authoritySpki: s.spki, keepNewest: true }, Date.now);
+    writeFileSync(path, signedList({ ...base, peers: base.peers.slice(1) }, 2, s, Date.now())); utimesSync(path, 1, 1); assert.equal(g.evaluateNode(gone).allowed, false); assert.match(said.join(), /newest_list_not_kept/); assert.ok(!existsSync(`${path}.newest`));
+    writeFileSync(path, signedList(base, 1, s, Date.now())); utimesSync(path, 2, 2); assert.equal(g.evaluateNode(gone).allowed, false);
+  } finally { console.error = error; rmSync(dir, { recursive: true }); }
+});
+
+test("look shows the list that the router uses, also when an older file lies there; a first router shows its file", async () => {
+  for (const keepNewest of [true, false]) {
+    const s = throwawaySigner(), r = await router({ signer: s, keepNewest }), next = signedList(MACHINES, 5, s, Date.now());
+    try {
+      await onRouter("renew", r.place, { text: next, spki: s.spki }); assert.equal((await r.look()).list, next);
+      writeFileSync(r.at("kekkai-netmap.signed.v2.json"), r.raw); const l = await r.look(); assert.equal(l.list, keepNewest ? next : r.raw); assert.deepEqual(l.refused, []);
+    } finally { await r.done(); }
+  }
 });
 
 test("the settings of the second router reach its gate", () => {
