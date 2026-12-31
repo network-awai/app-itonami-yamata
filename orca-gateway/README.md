@@ -22,7 +22,8 @@ A request can say where it may go, in the header `x-yamata-route-prefer` (or the
 - `public`: the public address first.
 - `closed`: only the pool. When the pool fails, the caller gets its error, and nothing goes to the public address. This
   also holds for `/mcp`, and `closed` wins when the two names contradict each other. A program that needs it looks for
-  the word in `route_prefer` of `/health` first, because an older gateway does not know it.
+  the word in `route_prefer` of `/health` first, because an older gateway does not know it. It holds for this HTTP
+  gateway only: `server.mts` (MCP over stdin) gets no headers and asks the public address first.
 - without the header: the pool first, and the public address when the pool fails.
 
 Each request that leaves for the public address writes one line to the log (`public_request`: time, path and reason,
