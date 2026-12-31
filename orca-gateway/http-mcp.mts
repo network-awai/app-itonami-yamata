@@ -20,6 +20,7 @@
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -47,6 +48,15 @@ const PREFER_LOCAL = (readEnv(process.env, GATEWAY_ENV.qwen4PreferLocal) ?? "1")
 const DAN_SSH_HOST = readEnv(process.env, GATEWAY_ENV.danSshHost) || "dan-lan";
 const sshRoute = new SshRouteSelector(sshRoutes(DAN_SSH_HOST, readEnv(process.env, GATEWAY_ENV.danSshJump) || DEFAULT_SSH_JUMP));
 const DAN_TOKEN_PATH = "/Users/node/Library/Application Support/MurakumoInference/router/origin-token";
+/**
+ * Where the router's machine offers its door here itself (door.mts), the gateway needs no ssh: the port is already on
+ * this machine and the key is in this file. It then only asks the router, never murakumo.cloud, and it says at once when
+ * the router cannot be reached, because whoever asks has a second way.
+ */
+const LINE_KEY_FILE = process.env.YAMATA_ROUTER_KEY_FILE || "";
+const LOCAL_ROUTE = LINE_KEY_FILE ? "router-line" : "dan-lan-persistent-tunnel";
+const LINE_WATCH_MS = Math.max(200, Number(process.env.YAMATA_LINE_WATCH_MS) || 10_000);
+let lineLost = new AbortController();
 const MAX_CONCURRENT = Math.max(1, Number(readEnv(process.env, GATEWAY_ENV.maxConcurrent) || 3));
 const MAX_QUEUE = Math.max(4, Number(readEnv(process.env, GATEWAY_ENV.maxQueue) || 64));
 const ADMISSION_WAIT_MS = Math.max(5_000, Number(readEnv(process.env, GATEWAY_ENV.admissionWaitMs) || 180_000));
@@ -231,6 +241,13 @@ let danOriginTokenRam: string | null = null;
 let tokenFetchInFlight: Promise<string> | null = null;
 
 function fetchDanTokenIntoRam(forceRefresh = false): Promise<string> {
+  if (LINE_KEY_FILE) {
+    try {
+      return Promise.resolve((danOriginTokenRam = readFileSync(LINE_KEY_FILE, "utf8").trim()));
+    } catch {
+      return Promise.reject(new Error("the key of this gateway cannot be read"));
+    }
+  }
   if (danOriginTokenRam && !forceRefresh) return Promise.resolve(danOriginTokenRam);
   if (tokenFetchInFlight && !forceRefresh) return tokenFetchInFlight;
   const inFlight = (async () => {
@@ -316,7 +333,7 @@ async function probeTunnelHealth(timeoutMs = 3_000): Promise<boolean> {
 }
 
 function scheduleTunnelStart(delayMs: number) {
-  if (shuttingDown || !ALLOW_CLOSED_FALLBACK) return;
+  if (LINE_KEY_FILE || shuttingDown || !ALLOW_CLOSED_FALLBACK) return;
   if (tunnelRestartTimer) clearTimeout(tunnelRestartTimer);
   tunnelRestartTimer = setTimeout(() => {
     tunnelRestartTimer = null;
@@ -325,7 +342,7 @@ function scheduleTunnelStart(delayMs: number) {
 }
 
 function startTunnel() {
-  if (shuttingDown || !ALLOW_CLOSED_FALLBACK) return;
+  if (LINE_KEY_FILE || shuttingDown || !ALLOW_CLOSED_FALLBACK) return;
   if (tunnelChild && !tunnelChild.killed && tunnelChild.exitCode === null) return;
 
   const route = sshRoute.current;
@@ -402,6 +419,10 @@ function startTunnel() {
 async function ensureTunnelReady(signal: AbortSignal, maxWaitMs = 8_000): Promise<string> {
   const tok = await fetchDanTokenIntoRam();
   if (tunnelUp) return tok;
+  if (LINE_KEY_FILE) {
+    if (await probeTunnelHealth(2_000)) return danOriginTokenRam ?? tok;
+    throw new Error("the router cannot be reached over its line");
+  }
   startTunnel();
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
@@ -423,9 +444,23 @@ const healthInterval = setInterval(() => {
 }, 30_000);
 healthInterval.unref();
 
+// A line can hang without closing. After two looks without an answer the open questions are given up, so that they go the other way.
+if (LINE_KEY_FILE) {
+  let missed = 0;
+  setInterval(() => {
+    void probeTunnelHealth(3_000).then((ok) => {
+      missed = ok ? 0 : missed + 1;
+      if (missed !== 2) return;
+      lineLost.abort();
+      lineLost = new AbortController();
+    });
+  }, LINE_WATCH_MS).unref();
+}
+
 let publicReadyCache: { ok: boolean; checkedAtMs: number } = { ok: false, checkedAtMs: 0 };
 
 async function isPublicQwen4Ready(): Promise<boolean> {
+  if (LINE_KEY_FILE) return false;
   const now = Date.now();
   if (now - publicReadyCache.checkedAtMs < 30_000) return publicReadyCache.ok;
   try {
@@ -482,7 +517,7 @@ async function callDanRouterWithAdmission(
             authorization: `Bearer ${tok}`,
           },
           body: bodyStr,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+          signal: AbortSignal.any([signal, lineLost.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
         });
       } catch (err) {
         if (signal.aborted) throw new Error("Client disconnected");
@@ -705,6 +740,7 @@ async function handleChatMcp(args: Record<string, unknown>) {
   if (apiKey) publicHeaders["authorization"] = `Bearer ${apiKey}`;
 
   const tryPublic = async (): Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false; err: string }> => {
+    if (LINE_KEY_FILE) return { ok: false, err: "this gateway asks only the router" };
     const pubReady = requirePublic || (await isPublicQwen4Ready());
     if (!pubReady) return { ok: false, err: "public /ready?model=qwen4-35b-a3b not ready" };
     try {
@@ -766,10 +802,10 @@ async function handleChatMcp(args: Record<string, unknown>) {
     metrics.completedOk++;
       record("ok");
     metrics.totalLatencyMs += elapsedMs;
-    metrics.lastRoute = "dan-lan-persistent-tunnel";
+    metrics.lastRoute = LOCAL_ROUTE;
     metrics.lastNode = response.headers.get("x-murakumo-node");
     return {
-      route: "dan-lan-persistent-tunnel",
+      route: LOCAL_ROUTE,
       node: response.headers.get("x-murakumo-node"),
       attempts,
       elapsed_ms: elapsedMs,
@@ -833,7 +869,7 @@ async function handleOpenAiProxy(
     (routeHeader === "public" || (!ALLOW_CLOSED_FALLBACK) || (!PREFER_LOCAL && hasRealCallerAuth));
 
   const tryPublicProxy = async (): Promise<boolean> => {
-    if (endpointPath !== "/chat/completions") return false;
+    if (LINE_KEY_FILE || endpointPath !== "/chat/completions") return false;
     const pubReady = routeHeader === "public" || !ALLOW_CLOSED_FALLBACK || (await isPublicQwen4Ready());
     if (!pubReady) return false;
     const publicHeaders: Record<string, string> = { "content-type": "application/json" };
@@ -899,7 +935,7 @@ async function handleOpenAiProxy(
         up.headers.get("content-type") ||
         (up.ok && wantStream ? "text/event-stream; charset=utf-8" : "application/json"),
       "cache-control": "no-store",
-      ...bothHeaders(GATEWAY_RESPONSE_HEADERS.route, "dan-lan-persistent-tunnel"),
+      ...bothHeaders(GATEWAY_RESPONSE_HEADERS.route, LOCAL_ROUTE),
       ...bothHeaders(GATEWAY_RESPONSE_HEADERS.attempts, String(attempts)),
       ...(node ? { "x-murakumo-node": node } : {}),
     };
@@ -923,7 +959,7 @@ async function handleOpenAiProxy(
       metrics.completedOk++;
       record("ok");
       metrics.totalLatencyMs += elapsedMs;
-      metrics.lastRoute = "dan-lan-persistent-tunnel";
+      metrics.lastRoute = LOCAL_ROUTE;
       metrics.lastNode = node;
     } else {
       metrics.failed++;
@@ -970,7 +1006,7 @@ async function handleHealthMcp(args: Record<string, unknown>) {
   const out: Record<string, unknown> = {
     gateway: getGatewayHealthSnapshot(),
   };
-  try {
+  if (!LINE_KEY_FILE) try {
     const res = await fetch(PUBLIC_READY_URL, { signal: AbortSignal.timeout(8_000) });
     out.public_murakumo_cloud = {
       url: PUBLIC_READY_URL,
@@ -1003,7 +1039,7 @@ function getGatewayHealthSnapshot() {
     legacy_names: legacyNameCounts(),
     tunnel: {
       up: tunnelUp,
-      ssh_route: sshRoute.current.name,
+      ssh_route: LINE_KEY_FILE ? "none" : sshRoute.current.name,
       port: TUNNEL_PORT,
       reconnects: metrics.tunnelReconnects,
     },

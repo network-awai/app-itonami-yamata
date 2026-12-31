@@ -54,7 +54,8 @@ one request through the Orca gateway (`127.0.0.1:18236`) is served. To roll back
 copy the `backups-pre-*/` files back and kickstart again.
 
 Not in git, by design: `tunnels-dan-lan.json` (LAN addresses; shape in
-`deploy/dan-lan/tunnels-dan-lan.example.json`), the signed Kekkai netmap, and the
+`deploy/dan-lan/tunnels-dan-lan.example.json`), the optional `door.json` (a second way in
+for one other machine, see `door.mts`), the signed Kekkai netmap, and the
 secret files (`origin-token`, `cloudflare-tunnel-token`, `ssh-key`, `known_hosts`),
 which the supervisor reads by path only (ADR-0093).
 
