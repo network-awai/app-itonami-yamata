@@ -161,12 +161,16 @@ interface PeerRuntimeState {
   inflight: number;
   lastHealthyAt: number;
   lastProbeAt: number;
+  /** Last time a probe found the node not ready; what it had read before may be gone. */
+  lastLostAt: number;
   lastError: string | null;
 }
 
 interface AffinityEntry {
   node: string;
   updatedAt: number;
+  /** Every node that read this beginning and when, the latest last. Only marked requests use it. */
+  readers: Map<string, number>;
 }
 
 const VALID_HARDWARE_CLASSES = new Set<HardwareClass>([
@@ -419,18 +423,33 @@ function extractToolNames(body: Record<string, unknown>): string[] {
   return Array.from(new Set(names)).sort();
 }
 
+/**
+ * The mark of a conversation: the caller's `x-yamata-prefix-key` header or
+ * `prompt_cache_key`. It is only hashed and compared, never logged or passed on in a
+ * header. Callers send a random value per conversation, never a title or a name.
+ */
+export function readConversationMark(body: Record<string, unknown>, explicitHeaderKey?: string): string {
+  const headerKey = typeof explicitHeaderKey === "string" ? explicitHeaderKey.trim() : "";
+  const bodyKey = typeof body.prompt_cache_key === "string" ? body.prompt_cache_key.trim() : "";
+  return headerKey || bodyKey;
+}
+
+/** The key the same request has without its mark: the beginning it shares with others. */
+export function computeSharedPrefixKey(
+  model: string,
+  body: Record<string, unknown>,
+  tierScope?: BackendTier | "any",
+): string | null {
+  return computePrefixAffinityKey(model, { ...body, prompt_cache_key: undefined }, tierScope);
+}
+
 export function computePrefixAffinityKey(
   model: string,
   body: Record<string, unknown>,
   tierScope?: BackendTier | "any",
   explicitHeaderKey?: string,
 ): string | null {
-  const headerKey = typeof explicitHeaderKey === "string" ? explicitHeaderKey.trim() : "";
-  const bodyKey =
-    typeof body.prompt_cache_key === "string" && body.prompt_cache_key.trim().length > 0
-      ? body.prompt_cache_key.trim()
-      : "";
-  const explicitKey = headerKey || bodyKey;
+  const explicitKey = readConversationMark(body, explicitHeaderKey);
   const systemPrefix = extractLeadingSystemPrefix(body);
   const toolNames = extractToolNames(body);
 
@@ -620,6 +639,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       inflight: 0,
       lastHealthyAt: 0,
       lastProbeAt: 0,
+      lastLostAt: 0,
       lastError: null,
     });
   }
@@ -631,10 +651,12 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
 
   function recordAffinity(key: string | null, node: string): void {
     if (!key) return;
-    if (affinity.has(key)) {
-      affinity.delete(key);
-    }
-    affinity.set(key, { node, updatedAt: now() });
+    const ts = now();
+    const readers = affinity.get(key)?.readers ?? new Map<string, number>();
+    affinity.delete(key);
+    readers.delete(node);
+    readers.set(node, ts);
+    affinity.set(key, { node, updatedAt: ts, readers });
     while (affinity.size > limits.prefixAffinityMaxEntries) {
       const oldestKey = affinity.keys().next().value;
       if (oldestKey === undefined) break;
@@ -651,6 +673,19 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       return null;
     }
     return entry.node;
+  }
+
+  /** The free node that read this beginning last and has been ready since, or null. */
+  function latestReader(key: string | null, candidates: readonly PeerRuntimeState[]): PeerRuntimeState | null {
+    const readers = key ? affinity.get(key)?.readers : undefined;
+    if (!readers) return null;
+    const ts = now();
+    for (const [node, readAt] of Array.from(readers).reverse()) {
+      if (ts - readAt > limits.prefixAffinityTtlMs) break;
+      const state = candidates.find((c) => c.config.node === node);
+      if (state && state.lastLostAt < readAt) return state;
+    }
+    return null;
   }
 
   function isKekkaiAllowed(nodeId: string): boolean {
@@ -726,7 +761,10 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
     if (probing) return;
     probing = true;
     try {
-      await Promise.allSettled(Array.from(states.values()).map((state) => probePeer(state)));
+      await Promise.allSettled(Array.from(states.values()).map(async (state) => {
+        await probePeer(state);
+        if (!state.ready) state.lastLostAt = now();
+      }));
     } finally {
       probing = false;
     }
@@ -806,6 +844,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
     affinityKey: string | null,
     preferredTier?: BackendTier,
     strictTier?: boolean,
+    sharedKey: string | null = null,
   ): { state: PeerRuntimeState; affinityHit: boolean } | null {
     const ts = now();
     let candidates = Array.from(states.values()).filter(
@@ -826,7 +865,15 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
       }
     }
 
-    const pinnedNode = lookupAffinity(affinityKey);
+    if (sharedKey) {
+      // Marked: the node that read this conversation, else one that read its beginning.
+      const own = latestReader(affinityKey, candidates);
+      if (own) return { state: own, affinityHit: true };
+      const shared = latestReader(sharedKey, candidates);
+      if (shared) return { state: shared, affinityHit: false };
+    }
+
+    const pinnedNode = sharedKey ? null : lookupAffinity(affinityKey);
     if (pinnedNode) {
       const hit = candidates.find((c) => c.config.node === pinnedNode);
       if (hit) return { state: hit, affinityHit: true };
@@ -899,7 +946,10 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
     const prefixHeader = readHeader(req.headers, ROUTER_REQUEST_HEADERS.prefixKey);
     const affinityScope: BackendTier | "any" = preferredTier ?? "any";
     const affinityKey = computePrefixAffinityKey(model, parsedBody, affinityScope, prefixHeader);
-    const selected = selectCandidate(model, affinityKey, preferredTier, strictTier);
+    const sharedKey = readConversationMark(parsedBody, prefixHeader)
+      ? computeSharedPrefixKey(model, parsedBody, affinityScope)
+      : null;
+    const selected = selectCandidate(model, affinityKey, preferredTier, strictTier, sharedKey);
     if (!selected) {
       sendJson(
         res,
@@ -915,6 +965,7 @@ export function createFleetRouter(options: FleetRouterOptions): FleetRouter {
 
     chosen.inflight += 1;
     recordAffinity(affinityKey, chosen.config.node);
+    recordAffinity(sharedKey, chosen.config.node);
 
     const isRequestedStream = parsedBody.stream === true;
     const upstreamUrl = `${chosen.config.baseUrl}${pathname}`;
