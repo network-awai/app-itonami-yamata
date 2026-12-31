@@ -24,8 +24,12 @@ export function sshRoutes(host: string, jump: string = DEFAULT_SSH_JUMP): readon
 }
 
 /**
- * Picks the route for the next ssh. A route that never became ready is skipped to
- * the next one; when a ready tunnel drops, the search starts again at the direct route.
+ * Picks the route for the next ssh with sticky hysteresis.
+ * A route that never became ready advances to the next candidate; when a ready
+ * tunnel drops (e.g. overseas transient network blip on the `jump` route), stay
+ * on the last working route instead of blindly resetting to `direct` (which is
+ * unreachable outside the Lab LAN). If that sticky route fails to reconnect on
+ * the next attempt (`wasReady === false`), it naturally fails over to the next route.
  */
 export class SshRouteSelector {
   readonly routes: readonly SshRoute[];
@@ -46,7 +50,9 @@ export class SshRouteSelector {
   }
 
   tunnelStopped(wasReady: boolean): SshRoute {
-    this.#index = wasReady ? 0 : (this.#index + 1) % this.routes.length;
+    if (!wasReady) {
+      this.#index = (this.#index + 1) % this.routes.length;
+    }
     return this.current;
   }
 }

@@ -7,7 +7,9 @@ It sends requests to the dan-lan fleet router through an ssh forward
 
 The forward has two ssh routes (`ssh-route.mts`): direct on the Lab LAN, and through
 the jump host `gad` (`ssh -J`) when the direct route does not connect, for example
-while the Mac is on another network. `YAMATA_DAN_SSH_JUMP` names another jump host,
+while the Mac is on another network. A route that worked is tried again first when its tunnel drops; the other one
+comes when it does not connect any more. So the Mac can stay on the jump host for a while after it is back on the
+Lab LAN. `YAMATA_DAN_SSH_JUMP` names another jump host,
 `none` turns the second route off. `/health` shows the route as `tunnel.ssh_route`.
 
 On a machine to which the router's host offers its door (`door.mts` in the top directory), the gateway runs without

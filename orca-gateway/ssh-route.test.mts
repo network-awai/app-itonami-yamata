@@ -24,9 +24,12 @@ describe("ssh routes to the router host", () => {
     assert.equal(s.tunnelStopped(false).name, "direct");
   });
 
-  it("starts again at the direct route after a ready tunnel dropped", () => {
+  it("stays on the route that worked when its tunnel drops, and leaves it when it does not come back", () => {
     const s = new SshRouteSelector(sshRoutes("dan-lan"));
     s.tunnelStopped(false);
+    assert.equal(s.tunnelStopped(true).name, "jump");
+    assert.equal(s.tunnelStopped(true).name, "jump");
+    assert.equal(s.tunnelStopped(false).name, "direct");
     assert.equal(s.tunnelStopped(true).name, "direct");
   });
 
