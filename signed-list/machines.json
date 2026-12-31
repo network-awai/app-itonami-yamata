@@ -1,0 +1,5 @@
+{
+  "selfId": "7735hs-mq-220",
+  "peers": ["dan", "joseph", "benjamin", "issachar", "levi", "zebulun", "judah", "jacob", "7735hs-mq-220"],
+  "aclRules": [{ "src": "dan", "dst": "7735hs-mq-220", "ports": [18235] }]
+}

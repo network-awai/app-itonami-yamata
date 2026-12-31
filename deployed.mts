@@ -36,6 +36,8 @@ export interface DeployedFile {
   readonly hostPath: string;
 }
 
+const SETTINGS = "deploy/dan-lan/fleet-dan-lan.json";
+
 /** Every file the running router loads, mapped to its committed source. */
 export const deployedFiles: readonly DeployedFile[] = [
   { repoPath: "dan-fleet-supervisor.mts", hostPath: `${ROUTER_DIR}/dan-fleet-supervisor.mts` },
@@ -44,7 +46,7 @@ export const deployedFiles: readonly DeployedFile[] = [
   { repoPath: "door.mts", hostPath: `${ROUTER_DIR}/door.mts` },
   { repoPath: "kekkai-gate.mts", hostPath: `${ROUTER_DIR}/kekkai-gate.mts` },
   { repoPath: "node-7735hs.mts", hostPath: `${ROUTER_DIR}/node-7735hs.mts` },
-  { repoPath: "deploy/dan-lan/fleet-dan-lan.json", hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
+  { repoPath: SETTINGS, hostPath: `${ROUTER_DIR}/fleet-dan-lan.json` },
   { repoPath: "names.mts", hostPath: `${ROUTER_DIR}/names.mts` },
   { repoPath: "deploy/dan-lan/network.awai.yamata.router.plist", hostPath: LAUNCH_AGENT },
 ];
@@ -66,7 +68,7 @@ export const ROUTER_LOG = `${ROUTER_DIR}/service.stdout.log`;
  * Host-local, not secret, not in git: LAN tunnel targets. Its shape is
  * deploy/dan-lan/tunnels-dan-lan.example.json (documentation addresses).
  */
-export const hostLocalFiles: readonly string[] = ["tunnels-dan-lan.json", "kekkai-netmap.signed.v2.json", "door.json"];
+export const hostLocalFiles: readonly string[] = ["tunnels-dan-lan.json", "kekkai-netmap.signed.v2.json", "backups-pre-list", "door.json"];
 
 /**
  * Host files with secrets: they stay on the host and are never read by tools here.
@@ -140,6 +142,16 @@ export function planDeploy(hostSha: ReadonlyMap<string, string>, repoSha: (repoP
   return { plan, digest: createHash("sha256").update(JSON.stringify(plan)).digest("hex") };
 }
 
+/**
+ * The public half that the router trusts for its signed list changes on the host first (signed-list/owner.mts) and comes
+ * into git afterwards. In between, a deploy of the settings would put the old one back, and the router would refuse every
+ * machine until the backup is restored. So the two have to agree before the settings are copied.
+ */
+export function sameListKey(hostSettings: string, repoSettings: string): boolean {
+  const key = (text: string): unknown => (JSON.parse(text) as { kekkaiGate?: { authoritySpki?: unknown } }).kekkaiGate?.authoritySpki;
+  return key(hostSettings) === key(repoSettings);
+}
+
 function sshOk(...args: string[]): boolean {
   try {
     ssh(...args);
@@ -198,6 +210,9 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
       process.exit(process.argv[3] ? 1 : 0);
     }
     if (plan.files.some((f) => f.repoPath.endsWith(".plist"))) throw new Error("a changed LaunchAgent is not deployed by this command");
+    for (const f of deployedFiles.filter((d) => d.repoPath === SETTINGS && plan.files.some((p) => p.repoPath === SETTINGS && p.from !== "missing"))) {
+      if (!sameListKey(ssh("cat", `'${f.hostPath}'`), readFileSync(join(repoRoot, f.repoPath), "utf8"))) throw new Error("the host trusts another key for its signed list than git does: bring authoritySpki of the host into git first (signed-list)");
+    }
     const readyLanes = (): number => {
       try {
         // The host reads its own token into curl's stdin: it is in no argument list and does not come here.

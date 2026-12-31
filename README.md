@@ -53,6 +53,27 @@ Then probe: port 18230 listening, `/ready` reports the 8 qwen4 lanes ready, and
 one request through the Orca gateway (`127.0.0.1:18236`) is served. To roll back,
 copy the `backups-pre-*/` files back and kickstart again.
 
+### The signed list of the machines
+
+The router only uses a machine that is on a signed list with an end date (`kekkai-netmap.signed.v2.json`). Without a new
+list in time it refuses every machine. `signed-list/` makes the list and keeps it fresh (AWAI-5084):
+
+```
+node signed-list/owner.mts look   # dry run: what stands there, and a trial list read by the router's own code
+node signed-list/owner.mts        # owner, once: a key in the key store of this Mac, a new list, the renewal job
+node signed-list/owner.mts back   # the old list and the old public half, as long as the old list is good
+```
+
+- A list is good for 90 days. A LaunchAgent of the Mac (`network.awai.yamata.signed-list`) looks every day and signs a new
+  one when the list is a week old. So a Mac that stays closed for two weeks leaves 69 days or more.
+- A new list from the same key needs no restart. The first list from a new key needs one, because the public half stands in
+  `fleet-dan-lan.json`. After that first time, bring `authoritySpki` of the host into git; until then `deployed.mts deploy`
+  refuses to copy the settings.
+- With fewer than ten days left the job writes on the issue and sends a mail. It also leaves the end date on gad
+  (`~/.local/state/awai-signed-list/latest.json`), so that gad can warn while the Mac is closed.
+- Who is on the list stands in `signed-list/machines.json`. To add or remove a machine, change it, merge, and run the second
+  line again. The router does not refuse an older list that somebody puts back by hand before its end.
+
 Not in git, by design: `tunnels-dan-lan.json` (LAN addresses; shape in
 `deploy/dan-lan/tunnels-dan-lan.example.json`), the optional `door.json` (a second way in
 for one other machine, see `door.mts`), the signed Kekkai netmap, and the
