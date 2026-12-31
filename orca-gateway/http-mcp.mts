@@ -91,6 +91,7 @@ process.on("unhandledRejection", (reason) => {
 // ---------------------------------------------------------------------------
 const metrics = {
   requestsTotal: 0,
+  publicRequests: 0,
   completedOk: 0,
   failed: 0,
   retries503: 0,
@@ -716,7 +717,24 @@ function normalizeRequestBody(
   return JSON.stringify(bodyObj);
 }
 
-async function handleChatMcp(args: Record<string, unknown>) {
+/**
+ * Whether the caller told a person that the text stays in the closed network. It then never goes to the public address,
+ * whatever happens to the pool, and the caller gets the error of the pool (AWAI-5053). Both names of the header are read:
+ * when they contradict each other, `closed` wins. A header sent twice arrives as "closed, closed".
+ */
+function wantsClosed(headers: IncomingMessage["headers"]): boolean {
+  return GATEWAY_REQUEST_HEADERS.routePrefer.some((name) =>
+    String(headers[name] ?? "").split(",").some((word) => word.trim().toLowerCase() === "closed"),
+  );
+}
+
+/** One line for each request that leaves for the public address: when, which path and why. Nothing of its content. */
+function notePublic(path: string, why: "asked" | "pool_failed" | "preferred"): void {
+  metrics.publicRequests++;
+  console.log(JSON.stringify({ event: "public_request", at: new Date().toISOString(), path, why }));
+}
+
+async function handleChatMcp(args: Record<string, unknown>, closed: boolean) {
   metrics.requestsTotal++;
   const t0 = performance.now();
   const bodyObj: Record<string, unknown> = {
@@ -733,16 +751,22 @@ async function handleChatMcp(args: Record<string, unknown>) {
   }
   const bodyStr = normalizeRequestBody(bodyObj, "/chat/completions");
   const requirePublic = Boolean(args.require_public);
-  const preferPublic = requirePublic || !PREFER_LOCAL || !ALLOW_CLOSED_FALLBACK;
+  if (closed && (requirePublic || !ALLOW_CLOSED_FALLBACK)) {
+    metrics.failed++;
+    record("failed", "closed asked, but only the public address is left");
+    throw new Error("this request may not leave the closed network, and only the public address is left for it");
+  }
+  const preferPublic = !closed && (requirePublic || !PREFER_LOCAL || !ALLOW_CLOSED_FALLBACK);
 
   const publicHeaders: Record<string, string> = { "content-type": "application/json" };
   const apiKey = (process.env.MURAKUMO_API_KEY || "").trim();
   if (apiKey) publicHeaders["authorization"] = `Bearer ${apiKey}`;
 
   const tryPublic = async (): Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false; err: string }> => {
-    if (LINE_KEY_FILE) return { ok: false, err: "this gateway asks only the router" };
+    if (closed || LINE_KEY_FILE) return { ok: false, err: "this request asks only the router" };
     const pubReady = requirePublic || (await isPublicQwen4Ready());
     if (!pubReady) return { ok: false, err: "public /ready?model=qwen4-35b-a3b not ready" };
+    notePublic("/mcp", requirePublic ? "asked" : preferPublic ? "preferred" : "pool_failed");
     try {
       const res = await fetch(`${PUBLIC_BASE_URL}/chat/completions`, {
         method: "POST",
@@ -855,6 +879,7 @@ async function handleOpenAiProxy(
   res.on("close", onClose);
 
   const routeHeader = String(readHeader(req.headers, GATEWAY_REQUEST_HEADERS.routePrefer) || "").toLowerCase().trim();
+  const closed = wantsClosed(req.headers);
   const authHeader = req.headers.authorization;
   const hasRealCallerAuth =
     typeof authHeader === "string" &&
@@ -865,13 +890,15 @@ async function handleOpenAiProxy(
   // /v1/responses is native to Splash 1.7.7 on dan-lan (64K context).
   // For /v1/chat/completions, prefer local 64K persistent tunnel by default unless caller explicitly requests public.
   const tryPublicFirst =
+    !closed &&
     endpointPath === "/chat/completions" &&
     (routeHeader === "public" || (!ALLOW_CLOSED_FALLBACK) || (!PREFER_LOCAL && hasRealCallerAuth));
 
   const tryPublicProxy = async (): Promise<boolean> => {
-    if (LINE_KEY_FILE || endpointPath !== "/chat/completions") return false;
+    if (closed || LINE_KEY_FILE || endpointPath !== "/chat/completions") return false;
     const pubReady = routeHeader === "public" || !ALLOW_CLOSED_FALLBACK || (await isPublicQwen4Ready());
     if (!pubReady) return false;
+    notePublic(`/v1${endpointPath}`, routeHeader === "public" ? "asked" : tryPublicFirst ? "preferred" : "pool_failed");
     const publicHeaders: Record<string, string> = { "content-type": "application/json" };
     if (hasRealCallerAuth && typeof authHeader === "string") {
       publicHeaders["authorization"] = authHeader;
@@ -918,8 +945,9 @@ async function handleOpenAiProxy(
 
     if (!ALLOW_CLOSED_FALLBACK) {
       metrics.failed++;
-      record("failed", "murakumo.cloud upstream failed");
-      safeSendJson(res, 502, { error: { message: "murakumo.cloud upstream failed", type: "upstream_error" } });
+      const message = closed ? "the closed pool is switched off in this gateway" : "murakumo.cloud upstream failed";
+      record("failed", message);
+      safeSendJson(res, 502, { error: { message, type: "upstream_error" } });
       return;
     }
 
@@ -1035,8 +1063,9 @@ function getGatewayHealthSnapshot() {
     context_length: CONTEXT_WINDOW,
     public_base: PUBLIC_BASE_URL,
     prefer_local: PREFER_LOCAL,
-    // The words of x-yamata-route-prefer that this gateway keeps. With a line to the router it has no public way at all.
-    route_prefer: LINE_KEY_FILE ? ["closed"] : ["public"],
+    // The words of x-yamata-route-prefer that this gateway keeps. A program that needs `closed` looks here before it sends
+    // anything. With a line to the router there is no public way at all.
+    route_prefer: LINE_KEY_FILE ? ["closed"] : ["public", "closed"],
     endpoints: ["/mcp", "/v1/models", "/v1/chat/completions", "/v1/responses", "/health", "/ready"],
     legacy_names: legacyNameCounts(),
     tunnel: {
@@ -1057,6 +1086,7 @@ function getGatewayHealthSnapshot() {
     last_hour: lastHour(),
     metrics: {
       requests_total: metrics.requestsTotal,
+      public_requests: metrics.publicRequests,
       completed_ok: metrics.completedOk,
       failed: metrics.failed,
       retries_503: metrics.retries503,
@@ -1069,7 +1099,7 @@ function getGatewayHealthSnapshot() {
   };
 }
 
-async function handleRpc(req: JsonRpcRequest): Promise<Record<string, unknown> | null> {
+async function handleRpc(req: JsonRpcRequest, closed: boolean): Promise<Record<string, unknown> | null> {
   if (!req || typeof req !== "object") {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
   }
@@ -1100,7 +1130,7 @@ async function handleRpc(req: JsonRpcRequest): Promise<Record<string, unknown> |
       const name = String(req.params?.name ?? "");
       const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
       let payload: unknown;
-      if (name === "murakumo_qwen4_chat") payload = await handleChatMcp(args);
+      if (name === "murakumo_qwen4_chat") payload = await handleChatMcp(args, closed);
       else if (name === "murakumo_qwen4_health") payload = await handleHealthMcp(args);
       else throw new Error(`Unknown tool: ${name}`);
       return {
@@ -1292,11 +1322,12 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const closed = wantsClosed(req.headers);
     const sessionId = (req.headers["mcp-session-id"] as string | undefined) || randomUUID();
     const extraHeaders = { "mcp-session-id": sessionId };
 
     if (Array.isArray(parsed)) {
-      const results = (await Promise.all(parsed.map((item) => handleRpc(item as JsonRpcRequest)))).filter(
+      const results = (await Promise.all(parsed.map((item) => handleRpc(item as JsonRpcRequest, closed)))).filter(
         (r): r is Record<string, unknown> => r !== null,
       );
       if (results.length === 0) {
@@ -1310,7 +1341,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    const result = await handleRpc(parsed as JsonRpcRequest);
+    const result = await handleRpc(parsed as JsonRpcRequest, closed);
     if (result === null) {
       if (!res.headersSent && !res.writableEnded) {
         res.writeHead(202, extraHeaders);

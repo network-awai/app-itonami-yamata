@@ -15,6 +15,17 @@ ssh: `YAMATA_ROUTER_KEY_FILE` names the file with the key of that machine and `Y
 port. It then asks only the router, never murakumo.cloud, and answers 502 at once when the line is down, so that whoever
 asks can go another way. Its `/health` therefore names `closed` in `route_prefer`. A line that hangs is given up after two looks without an answer (20 to 30 seconds).
 
+A request can say where it may go, in the header `x-yamata-route-prefer` (or the old name `x-murakumo-route-prefer`):
+
+- `public`: the public address first.
+- `closed`: only the pool. When the pool fails, the caller gets its error, and nothing goes to the public address. This
+  also holds for `/mcp`, and `closed` wins when the two names contradict each other. A program that needs it looks for
+  the word in `route_prefer` of `/health` first, because an older gateway does not know it.
+- without the header: the pool first, and the public address when the pool fails.
+
+Each request that leaves for the public address writes one line to the log (`public_request`: time, path and reason,
+never its content), and `/health` counts them as `metrics.public_requests`.
+
 This directory is the source of truth. The deployed copy in
 `~/.orca/tools/murakumo-qwen4-mcp/` and the LaunchAgent
 `~/Library/LaunchAgents/network.awai.yamata.orca-gateway.plist` must equal it by sha256.
