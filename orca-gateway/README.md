@@ -6,7 +6,7 @@ It sends requests to the dan-lan fleet router through an ssh forward
 (`127.0.0.1:18237 -> dan-lan:18230`) and falls back to `https://api.murakumo.cloud/v1`.
 
 The forward has two ssh routes (`ssh-route.mts`): direct on the Lab LAN, and through
-the jump host `gad` (`ssh -J`) when the direct route does not connect, for example
+the jump host `gad` (`ssh -J gad@gad`) when the direct route does not connect, for example
 while the Mac is on another network. A route that worked is tried again first when its tunnel drops; the other one
 comes when it does not connect any more. So the Mac can stay on the jump host for a while after it is back on the
 Lab LAN. `YAMATA_DAN_SSH_JUMP` names another jump host,

@@ -5,8 +5,9 @@
  * the router stayed unreachable for as long as the Mac was away (AWAI-4687), so a
  * second route goes through a jump host that is on the Lab LAN. `-J` keeps the ssh
  * session end to end: the jump host sees neither the origin token nor the prompts.
+ * The account is named here, so that the route does not depend on the ssh settings of this machine.
  */
-export const DEFAULT_SSH_JUMP = "gad";
+export const DEFAULT_SSH_JUMP = "gad@gad";
 
 export interface SshRoute {
   readonly name: "direct" | "jump";
