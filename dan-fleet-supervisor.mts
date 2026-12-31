@@ -70,8 +70,8 @@ async function main(): Promise<void> {
   const pending = new Set<NodeJS.Timeout>();
   let closing = false;
 
-  function connect(node: string, forward: readonly string[], target: string): void {
-    if (closing) return;
+  function connect(node: string, forward: readonly string[], target: string, wanted: () => boolean = () => true): void {
+    if (closing || !wanted()) return;
     const child = spawn(
       "/usr/bin/ssh",
       [
@@ -107,7 +107,7 @@ async function main(): Promise<void> {
       console.error(JSON.stringify({ event: "peer_forward_unavailable", node }));
       const timer = setTimeout(() => {
         pending.delete(timer);
-        connect(node, forward, target);
+        connect(node, forward, target, wanted);
       }, 5000);
       pending.add(timer);
     };
@@ -118,11 +118,11 @@ async function main(): Promise<void> {
   for (const spec of tunnels) {
     connect(spec.node, ["-L", `127.0.0.1:${spec.localPort}:127.0.0.1:${spec.remotePort}`], `${spec.user}@${spec.host}`);
   }
-  // This machine opens the connection and offers the door over it, so the other one needs no sign-in here.
+  // Once the file is gone the line is not opened again. This machine opens the connection and offers the door over it, so the other one needs no sign-in here.
   const way = doorIn(root);
   if (way?.door.offer) {
     const { user, host, port } = way.door.offer;
-    connect("door", ["-R", `127.0.0.1:${port}:127.0.0.1:${way.door.port}`], `${user}@${host}`);
+    connect("door", ["-R", `127.0.0.1:${port}:127.0.0.1:${way.door.port}`], `${user}@${host}`, () => existsSync(way.file));
   }
 
   await new Promise<void>((resolveWait) => {
