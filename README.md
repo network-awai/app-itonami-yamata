@@ -71,7 +71,8 @@ node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes 
 - The keys come from one line that the owner runs once on this Mac: `node second-router/keys.mts` (`look` changes nothing,
   `back` takes them back). It makes levi's own key, lets it into the other seven Macs and gad for one port each, and makes
   the tunnel, the private connection and the API's secret at Cloudflare. It starts nothing.
-- Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
+- `node second-router/tunnel.mts start` starts levi's tunnel after that; `stop` takes it away, `look` changes nothing.
+- Nobody asks this router yet: the public API and the two gateways come separately.
 
 ### The signed list of the machines
 
