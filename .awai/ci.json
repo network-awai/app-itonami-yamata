@@ -23,6 +23,10 @@
           "run": "node --test supervisor.test.mts"
         },
         {
+          "id": "deployed",
+          "run": "node --test deployed.test.mts"
+        },
+        {
           "id": "telemetry-sync",
           "run": "node --test telemetry-sync.test.mts"
         },
