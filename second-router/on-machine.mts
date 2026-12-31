@@ -12,15 +12,15 @@ export interface Place { readonly home?: string; readonly hostKey?: string; read
 /** `open`: a port on the other machine that this key may reach. `offer`: a port there that this key may open. `closed`: socket files there that it must not reach. */
 export interface Target { readonly node: string; readonly user: string; readonly host: string; readonly open?: number; readonly offer?: number; readonly closed?: readonly string[] }
 export type Ask =
-  | { readonly step: "facts"; readonly mark: string; readonly dir?: string; readonly label?: string }
+  | { readonly step: "facts"; readonly mark: string; readonly dir?: string; readonly labels?: readonly string[] }
   | { readonly step: "share"; readonly dir: string }
-  | { readonly step: "prepare"; readonly dir: string; readonly label: string; readonly mark: string; readonly files: Readonly<Record<string, string>> }
+  | { readonly step: "prepare"; readonly dir: string; readonly labels: readonly string[]; readonly mark: string; readonly files: Readonly<Record<string, string>> }
   | { readonly step: "put"; readonly dir: string; readonly name: string; readonly text: string }
   | { readonly step: "admit"; readonly line: string; readonly mark: string }
   | { readonly step: "forget"; readonly mark: string }
   | { readonly step: "try"; readonly dir: string; readonly targets: readonly Target[] }
-  | { readonly step: "remove"; readonly dir: string; readonly label: string; readonly names: readonly string[] };
-export interface Facts { readonly hostKey: string; readonly admitted: boolean; readonly names: readonly string[]; readonly loaded: boolean }
+  | { readonly step: "remove"; readonly dir: string; readonly labels: readonly string[]; readonly names: readonly string[] };
+export interface Facts { readonly hostKey: string; readonly admitted: boolean; readonly names: readonly string[]; readonly loaded: readonly string[] }
 
 export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
   const home = place.home ?? homedir(), at = (p: string): string => (p.startsWith("~/") ? join(home, p.slice(2)) : p), keys = join(home, ".ssh/authorized_keys");
@@ -40,12 +40,12 @@ export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
   switch (ask.step) {
     case "facts": {
       const [type, key] = readFileSync(place.hostKey ?? "/etc/ssh/ssh_host_ed25519_key.pub", "utf8").split(" "), dir = ask.dir ? at(ask.dir) : null;
-      return { hostKey: `${type} ${key!.trim()}`, admitted: readFileSync(keys, "utf8").split("\n").some((l) => mine(l, ask.mark)), names: dir && existsSync(dir) ? readdirSync(dir) : [], loaded: ask.label ? isLoaded(ask.label) : false } satisfies Facts;
+      return { hostKey: `${type} ${key!.trim()}`, admitted: readFileSync(keys, "utf8").split("\n").some((l) => mine(l, ask.mark)), names: dir && existsSync(dir) ? readdirSync(dir) : [], loaded: (ask.labels ?? []).filter(isLoaded) } satisfies Facts;
     }
     // Neither holds a secret: the door has the digest of a key, and the list is signed and names machines.
     case "share": return { door: JSON.parse(readFileSync(join(at(ask.dir), "door.json"), "utf8")) as unknown, list: readFileSync(join(at(ask.dir), "kekkai-netmap.signed.v2.json"), "utf8") };
     case "prepare": {
-      const dir = at(ask.dir), key = join(dir, "ssh-key"); if (isLoaded(ask.label)) throw new Error("the router runs there already");
+      const dir = at(ask.dir), key = join(dir, "ssh-key"); if (ask.labels.some(isLoaded)) throw new Error("the router or its tunnel runs there already");
       const there = [...Object.keys(ask.files), "ssh-key", "ssh-key.pub"].filter((n) => existsSync(join(dir, n))); if (there.length) throw new Error(`there already: ${there.join(", ")}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
       execFileSync(place.keygen ?? "/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", ask.mark, "-f", key], { stdio: "ignore", timeout: 15_000 });
@@ -81,7 +81,7 @@ export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
       return { refused: ask.targets.filter((_, i) => !ok[i]).map((t) => t.node), wide: ask.targets.filter((_, i) => wide[i]).map((t) => t.node) };
     }
     case "remove": {
-      const dir = at(ask.dir); if (isLoaded(ask.label)) throw new Error("the router still runs there"); if (!existsSync(dir)) return { removed: 0 };
+      const dir = at(ask.dir); if (ask.labels.some(isLoaded)) throw new Error("the router or its tunnel still runs there"); if (!existsSync(dir)) return { removed: 0 };
       const there = ask.names.filter((n) => existsSync(join(dir, n))); for (const n of there) rmSync(join(dir, n));
       if (readdirSync(dir).length === 0) rmdirSync(dir); return { removed: there.length };
     }
