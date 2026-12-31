@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "routerId": "levi-lan-fleet",
+  "host": "127.0.0.1",
+  "port": 18230,
+  "defaultTierPolicy": "strict-interactive-default",
+  "kekkaiGate": {
+    "enabled": true,
+    "selfNodeId": "levi",
+    "snapshotPath": "/Users/node/Library/Application Support/MurakumoInference/router/kekkai-netmap.signed.v2.json",
+    "format": "signed-netmap-v2",
+    "requireSignature": true,
+    "authoritySpki": "MCowBQYDK2VwAyEAhMpHWyd5JJZrTEJJZ/aVwdR9i4p1u5dBQWOlahzHfyo=",
+    "clockSkewSec": 300
+  },
+  "limits": {
+    "streamIdleMs": 90000,
+    "streamTotalMs": 900000,
+    "replyTotalMs": 290000,
+    "probeIntervalMs": 3000,
+    "probeTimeoutMs": 2500,
+    "staleAfterMs": 12000,
+    "maxBodyBytes": 8388608
+  },
+  "peers": [
+    {
+      "node": "dan",
+      "baseUrl": "http://127.0.0.1:18404",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "joseph",
+      "baseUrl": "http://127.0.0.1:18401",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "benjamin",
+      "baseUrl": "http://127.0.0.1:18402",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "issachar",
+      "baseUrl": "http://127.0.0.1:18403",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "levi",
+      "baseUrl": "http://127.0.0.1:18235",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "local",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "zebulun",
+      "baseUrl": "http://127.0.0.1:18405",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "judah",
+      "baseUrl": "http://127.0.0.1:18406",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    },
+    {
+      "node": "jacob",
+      "baseUrl": "http://127.0.0.1:18407",
+      "hardwareClass": "mac-mini-m4",
+      "engine": "splash",
+      "weightsSha256": "721f4360937ef7a01328bd583dd8794494f000ae2bad438d65c076bb7a6ff200",
+      "transport": "ssh-tunnel",
+      "healthPath": "/ready",
+      "models": [
+        "qwen4-35b-a3b"
+      ],
+      "laneName": "qwen4-35b-a3b",
+      "tier": "interactive",
+      "maxContext": 65536,
+      "maxConcurrent": 1,
+      "enabled": true
+    }
+  ]
+}

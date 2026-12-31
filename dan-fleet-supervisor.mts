@@ -6,7 +6,9 @@
  *
  * Uses typed .mts only (no .sh/.mjs). Never embeds or prints secrets (ADR-0093).
  *
- * Host-local files next to this one (none in git):
+ * The LaunchAgent may name the machine (`levi-lan`, the second router, AWAI-5082); without a name it is dan-lan.
+ *
+ * Host-local files next to this one (none in git), here for dan-lan:
  *   tunnels-dan-lan.json  LAN tunnel targets (shape: deploy/dan-lan/tunnels-dan-lan.example.json)
  *   fleet-dan-lan.json    router config (committed copy: deploy/dan-lan/fleet-dan-lan.json)
  *   door.json             optional: a second way in for one other machine (door.mts); no secret, only a digest
@@ -64,8 +66,15 @@ export function doorIn(dir: string): { readonly file: string; readonly door: Doo
   }
 }
 
+/** The two files that differ from machine to machine. The name comes from the LaunchAgent and becomes part of a path. */
+export function filesOf(machine = "dan-lan"): { readonly tunnels: string; readonly fleet: string } {
+  if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(machine)) throw new Error("bad machine name");
+  return { tunnels: `tunnels-${machine}.json`, fleet: `fleet-${machine}.json` };
+}
+
 async function main(): Promise<void> {
-  const tunnels = parseTunnels(readFileSync(join(root, "tunnels-dan-lan.json"), "utf8"));
+  const files = filesOf(process.argv[2]);
+  const tunnels = parseTunnels(readFileSync(join(root, files.tunnels), "utf8"));
   const forwards = new Set<ChildProcess>();
   const pending = new Set<NodeJS.Timeout>();
   let closing = false;
@@ -131,7 +140,7 @@ async function main(): Promise<void> {
 
   const { router } = await startRouterService([
     "--config",
-    join(root, "fleet-dan-lan.json"),
+    join(root, files.fleet),
     "--token-file",
     join(root, "origin-token"),
     ...(way ? ["--door", way.file] : []),

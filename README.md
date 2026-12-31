@@ -20,7 +20,7 @@ sees its lane.
 | `telemetry-sync.mts` | Signed node usage reports -> fleet-node telemetry OSDK action (ADR 0054 C2) |
 | `dan-fleet-supervisor.mts` | launchd entry point on dan-lan: SSH forwards to the peers, then the router |
 | `deployed.mts` | Deploy with rollback, repo path -> host path map, sha256 check, dead-file record |
-| `deploy/dan-lan/` | Router config and LaunchAgent as deployed, plus the tunnel table's shape |
+| `deploy/dan-lan/`, `deploy/levi-lan/` | Router config and LaunchAgent as deployed, plus the tunnel table's shape |
 | `deploy/fleet-mixed-example.json`, `deploy/profiles/7735hs-node-profile.json` | Mixed-fleet example and 7735HS profile (test fixtures) |
 | `orca-gateway/` | Orca loopback gateway on 21mbp (`127.0.0.1:18236`), the router's client adapter |
 
@@ -52,6 +52,23 @@ node deployed.mts verify   # read-only sha256 comparison over ssh
 Then probe: port 18230 listening, `/ready` reports the 8 qwen4 lanes ready, and
 one request through the Orca gateway (`127.0.0.1:18236`) is served. To roll back,
 copy the `backups-pre-*/` files back and kickstart again.
+
+### A second router on another machine
+
+`levi-lan` can run the same router with its own settings (`deploy/levi-lan/`), so that one broken Mac does not stop every
+way to the models (AWAI-5082). It serves the same eight Macs under the same names; the 7735HS node stays with dan-lan.
+
+```
+node deployed.mts install --machine levi-lan             # shows the plan and what is still missing; changes nothing
+node deployed.mts install --machine levi-lan <digest>    # copies, starts, waits until it sees as many Macs as dan-lan does
+node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes what install copied
+```
+
+- `install` needs the secrets, the tunnel table and the signed list on the machine first. It looks at their names only.
+- It does not begin with less than 1144 MiB of memory to be had, and takes everything away again when a Mac is missing.
+- An error that begins with `NOT-BACK`, or Ctrl-C in the middle, may leave files or a running router: `uninstall` repairs both.
+- `manifest`, `verify` and `deploy` take `--machine` too. Without it they are about dan-lan, and dan-lan cannot be uninstalled.
+- Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
 
 ### The signed list of the machines
 
