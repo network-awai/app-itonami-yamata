@@ -41,7 +41,7 @@ export interface World {
 const SSH = ["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15"], NODE22 = "/opt/itonami-node-v22.23.3/bin/node", GAD: Way = [...SSH, "gad@gad"];
 const here = dirname(fileURLToPath(import.meta.url)), MERGED = join(homedir(), "github/network-awai/app-itonami-yamata");
 export const REAL: World = {
-  routers: [{ name: "dan", ways: [[...SSH, "dan-lan"], [...SSH, "-J", "gad", "dan-lan"]], place: { node: "/opt/homebrew/bin/node", dir: "~/Library/Application Support/MurakumoInference/router", settings: "fleet-dan-lan.json", port: 18230, restart: ["launchctl", "kickstart", "-k", "gui/{uid}/network.awai.yamata.router"], quietMs: 300_000, readyMs: 120_000 } }],
+  routers: [{ name: "dan", ways: [[...SSH, "dan-lan"], [...SSH, "-J", "gad@gad", "dan-lan"]], place: { node: "/opt/homebrew/bin/node", dir: "~/Library/Application Support/MurakumoInference/router", settings: "fleet-dan-lan.json", port: 18230, restart: ["launchctl", "kickstart", "-k", "gui/{uid}/network.awai.yamata.router"], quietMs: 300_000, readyMs: 120_000 } }],
   asks: [
     { name: "公開 API", url: "https://api.murakumo.cloud/v1/chat/completions" },
     { name: "gad のボットの道", url: "http://127.0.0.1:18236/v1/chat/completions", inside: [GAD], node: NODE22 },
@@ -92,7 +92,7 @@ const ASK = `async function ask(url, pauseMs) {
 }`;
 
 const REASONS: readonly [RegExp, string][] = [
-  [/NOT-BACK/, "ルーターが元の状態に戻っていません。モデルが止まっているかもしれません。"], [/^unknown:/, "ルーターの作業がどう終わったか、確かめられませんでした。"], [/^still stopped/, "新しい一覧でもルーターが動きませんでした。前と同じく、止まったままです。"], [/^the names are not merged/, "機械の名前の一覧が、確認の済んだものと違います。"],
+  [/NOT-BACK/, "ルーターが元の状態に戻っていません。モデルが止まっているかもしれません。"], [/^unknown:/, "ルーターの作業がどう終わったか、確かめられませんでした。"], [/^still stopped/, "新しい一覧でもルーターが動きませんでした。前と同じく、止まったままです。"], [/^not confirmed/, "新しい一覧を渡しましたが、ルーターで確かめられませんでした。"], [/^the merged names cannot be read/, "確認の済んだ一覧を読めませんでした。"], [/^the names are not merged/, "機械の名前の一覧が、確認の済んだものと違います。"],
   [/^a question got no answer/, "モデルへの道の 1 つから答えが返りませんでした。"], [/^busy$/, "モデルがずっと使われていて、止めてよい時間が見つかりませんでした。あとでもう一度お試しください。"],
   [/^not back/, "新しい一覧でルーターがうまく動かなかったので、前の一覧に戻しました。"], [/names differ/, "一覧の機械の名前が、予定と違っていました。"], [/key store|the key in/, "この Mac の鍵の保管場所が使えませんでした。"],
   [/^the old list has ended/, "古い一覧の期限がもう切れているので、戻すと機械が止まります。何もしていません。"], [/no way to|no answer/, "相手の機械につながりませんでした。"], [/another change/, "ほかの作業がルーターで動いています。終わってからもう一度お試しください。"], [/launchd|job/, "毎週の作り直しを始められませんでした。"],
@@ -184,8 +184,8 @@ export async function main(command: string, w: World, run?: Run, now: () => numb
     say(JSON.stringify({ at, daysLeft: left === null ? "unknown" : Math.floor(left), refused, faults })); return faults.length || refused.length ? 1 : 0;
   }
 
-  let stopped = false, stays = false; const changed: Router[] = [];
-  const stop = (): void => { if (!stopped) say("止めます。いまの段階が終わるまでお待ちください。"); stopped = true; }, go = (): void => { if (stopped) throw new Error("stopped"); };
+  let stopped = false, stays = false, last = command === "back"; const changed: Router[] = [];
+  const stop = (): void => { if (last) say("ここからは止められません。終わるまでお待ちください。"); else if (!stopped) say("止めます。いまの段階が終わるまでお待ちください。"); stopped = true; }, go = (): void => { if (stopped) throw new Error("stopped"); };
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, stop);
   process.stdout.on("error", () => { /* the window is closed; the undoing goes on */ });
   /** The old list is only put back while it still admits the machines. */
@@ -208,7 +208,7 @@ export async function main(command: string, w: World, run?: Run, now: () => numb
       for (const [i, r] of w.routers.entries()) { const f = facts(looks[i]!); say(`\nルーター ${r.name}\n  機械: ${f.names.length} 台が一覧にあります（${looks[i]!.ready.length} 台が使えます）\n  一覧の期限: ${day(f.endSec)}（あと ${Math.floor(daysLeft(f.endSec, now()))} 日）\n${same(f) ? "" : `  変わる機械: 加わる ${machines.peers.filter((n) => !f.names.includes(n)).join("、") || "なし"} / 外れる ${f.names.filter((n) => !machines.peers.includes(n)).join("、") || "なし"}\n`}  新しい形の一覧: 試しに読ませて、読めました${works(looks[i]!) ? "" : "\n  今は、一覧の機械を断っています"}`); }
       say(`\n試した質問\n  ${before.join("\n  ") || "聞いていません（ルーターが止まっているため）"}\n\nこの Mac の鍵: ${have ? "あります" : "まだありません"}\n毎週の作り直し: ${jobRuns() ? "登録されています" : "まだありません"}\n\n何も変えていません。`); return 0;
     }
-    let merged = ""; try { for (const m of w.merged) merged = execFileSync(m[0]!, m.slice(1), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }); } catch { merged = ""; }
+    let merged = ""; try { for (const m of w.merged) merged = execFileSync(m[0]!, m.slice(1), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }); } catch { throw new Error("the merged names cannot be read"); }
     if (merged !== readFileSync(join(here, "machines.json"), "utf8")) throw new Error("the names are not merged");
     go(); say("1/4 この Mac の保管場所に鍵を作っています…"); const { signer, made } = makeKey(run); if (!made) say("    鍵はもうありました。それを使います。");
     say("2/4 新しい一覧をルーターに渡しています。だれも使っていない時を待つので、数分かかることがあります…"); let ends = Infinity;
@@ -220,14 +220,14 @@ export async function main(command: string, w: World, run?: Run, now: () => numb
       if (ours && runs) await on(r, "renew", list); else await on(r, "change", list);
       // A list that had ended is not worth going back to, and one of our own is replaced by the next one of our own.
       if (runs && !ours) changed.push(r); else stays = true;
-      const l = await look(r), f = facts(l); if (l.spki !== signer.spki || !works(l)) throw new Error("not back: the router does not show the new list"); ends = Math.min(ends, f.endSec); say(`    ${r.name} は動いています（${l.ready.length} 台が使えます）。`);
+      const l = await look(r), f = facts(l); if (l.spki !== signer.spki || !works(l)) throw new Error("not confirmed: the router does not show the new list"); ends = Math.min(ends, f.endSec); say(`    ${r.name} は動いています（${l.ready.length} 台が使えます）。`);
     }
     go(); say("3/4 3 つの道からモデルに聞いています…"); const after = await askAll();
-    changed.length = 0; say("4/4 毎週の作り直しを始めて、1 回目が動くのを待っています…"); let trouble = ""; try { await startJob(); } catch (e) { trouble = words(e); }
+    go(); last = true; changed.length = 0; say("4/4 毎週の作り直しを始めて、1 回目が動くのを待っています…"); let trouble = ""; try { await startJob(); } catch (e) { trouble = words(e); }
     try { await note(ends); } catch { /* the job writes it when it runs */ }
     say(`\n${trouble ? "一覧は新しくなりました。ただし、毎週の作り直しがまだ動いていません。" : "できました。"}\n機械の一覧は ${day(ends)} まで使えます。\n${trouble ? `その日までに直す必要があります。このまま担当に渡してください。\n（${trouble}）` : "これからは、この Mac が毎週自動で作り直します。1 回目が動いたことを確かめました。Mac を 2 週間閉じていても止まりません。"}\n\n試した質問\n  ${after.join("\n  ")}\n\n元に戻す時は、同じ行の最後に back を付けてください。`); return trouble ? 1 : 0;
   } catch (e) {
-    const m = words(e), bad: string[] = /NOT-BACK|^unknown:/.test(m) ? ["ルーター"] : [];
+    last = true; const m = words(e), bad: string[] = /NOT-BACK|^unknown:/.test(m) ? ["ルーター"] : [];
     if (changed.length) { say("うまくいかなかったので、元に戻しています…"); for (const r of changed) try { await putBack(r); } catch { bad.push(r.name); } if (!bad.length) stopJob(); }
     say(bad.length ? `\nできませんでした。元に戻しきれなかった所があります（${bad.join("、")}）。このまま下の行を担当に渡してください。` : command === "look" ? "\n確かめきれませんでした。何も変えていません。" : stays && !changed.length ? "\nルーターには新しい一覧が入りましたが、最後まで確かめられませんでした。このまま下の行を担当に渡してください。" : "\nできませんでした。ルーターは前と同じ状態です。");
     say(m === "stopped" ? "理由: 途中で止められました。" : `理由: ${REASONS.find(([p]) => p.test(m))?.[1] ?? "下の行のとおりです。"}`); if (m !== "stopped") say(`（${m}）`);

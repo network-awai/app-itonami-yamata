@@ -155,6 +155,14 @@ test("the owner's line: when a way gives no answer afterwards, everything goes b
   } finally { o.done(); await r.done(); }
 });
 
+test("the owner's line: Ctrl-C while the questions are asked afterwards puts the old list back and starts no renewal", async () => {
+  const r = await router(), o = await world(r, { answers: () => { if (r.restarts() === 2) process.emit("SIGINT"); return true; } }), k = store(), before = readFileSync(r.at("fleet.json"), "utf8");
+  try {
+    const m = await o.call("make", k.run); assert.equal(m.code, 1, m.text); assert.match(m.text, /止めます/); assert.match(m.text, /途中で止められました/); assert.match(m.text, /前と同じ状態です/); assert.doesNotMatch(m.text, /できました。|4\/4/);
+    assert.equal(readFileSync(r.at("fleet.json"), "utf8"), before); assert.equal(r.restarts(), 3); assert.ok(!existsSync(o.plist));
+  } finally { o.done(); await r.done(); }
+});
+
 test("the old list is not put back once it has ended", async () => {
   const r = await router({ signedAgoDays: 77 }), o = await world(r), k = store();
   try { assert.equal((await o.call("make", k.run)).code, 0); const n = r.restarts(), b = await o.call("back", k.run, () => Date.now() + 14 * DAY); assert.equal(b.code, 1, b.text); assert.match(b.text, /期限がもう切れている/); assert.equal(r.restarts(), n); assert.ok(existsSync(o.plist), "and the renewal goes on"); } finally { o.done(); await r.done(); }
@@ -211,13 +219,18 @@ test("a renewal that does not run is not called a success, and names that are no
     const r = await router(), o = await world(r, { job }), k = store();
     try { const m = await o.call("make", k.run); assert.equal(m.code, 1, m.text); assert.match(m.text, /作り直しがまだ動いていません/); assert.match(m.text, job === "silent" ? /has not reported/ : /one: no answer/); assert.doesNotMatch(m.text, /できました。\n/); assert.equal((await r.look()).spki, storedSigner(k.run).spki); } finally { o.done(); await r.done(); }
   }
-  const r = await router(), o = await world(r, { names: "/dev/null" }), k = store();
-  try { const m = await o.call("make", k.run); assert.equal(m.code, 1); assert.match(m.text, /確認の済んだものと違います/); assert.equal(k.items.size, 0); assert.equal(r.restarts(), 1); } finally { o.done(); await r.done(); }
+  for (const [names, reason] of [["/dev/null", /確認の済んだものと違います/], ["/nonexistent", /確認の済んだ一覧を読めませんでした/]] as const) {
+  const r = await router(), o = await world(r, { names }), k = store();
+  try { const m = await o.call("make", k.run); assert.equal(m.code, 1); assert.match(m.text, reason); assert.equal(k.items.size, 0); assert.equal(r.restarts(), 1); } finally { o.done(); await r.done(); }
+  }
 });
 
 test("what the owner reads when the old state did not come back never says that it did", () => {
   const source = readFileSync(join(root, "signed-list/owner.mts"), "utf8"), reasons = source.slice(source.indexOf("const REASONS"), source.indexOf("const day ="));
   assert.ok(reasons.indexOf("NOT-BACK") > 0 && reasons.indexOf("NOT-BACK") < reasons.indexOf("/^not back/"));
+  // Only the router's own program says "not back", after it has put the old list back itself.
+  assert.doesNotMatch(source, /new Error\("not back/); assert.match(source, /new Error\("not confirmed: /); assert.match(reasons, /\^not confirmed\/, "[^"]*確かめられませんでした/);
+  assert.doesNotMatch(source, /"-J", "gad"/, "the short name signs in as root (AWAI-5046)");
 });
 
 test("the line does its work also through a link and from a read-only copy, and never ends without a word", async () => {
