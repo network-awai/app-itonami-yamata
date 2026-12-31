@@ -7,7 +7,9 @@ It sends requests to the dan-lan fleet router through an ssh forward
 
 The forward has two ssh routes (`ssh-route.mts`): direct on the Lab LAN, and through
 the jump host `gad` (`ssh -J`) when the direct route does not connect, for example
-while the Mac is on another network. `YAMATA_DAN_SSH_JUMP` names another jump host,
+while the Mac is on another network. A route that worked is tried again first when its tunnel drops; the other one
+comes when it does not connect any more. So the Mac can stay on the jump host for a while after it is back on the
+Lab LAN. `YAMATA_DAN_SSH_JUMP` names another jump host,
 `none` turns the second route off. `/health` shows the route as `tunnel.ssh_route`.
 
 On a machine to which the router's host offers its door (`door.mts` in the top directory), the gateway runs without
@@ -20,7 +22,8 @@ A request can say where it may go, in the header `x-yamata-route-prefer` (or the
 - `public`: the public address first.
 - `closed`: only the pool. When the pool fails, the caller gets its error, and nothing goes to the public address. This
   also holds for `/mcp`, and `closed` wins when the two names contradict each other. A program that needs it looks for
-  the word in `route_prefer` of `/health` first, because an older gateway does not know it.
+  the word in `route_prefer` of `/health` first, because an older gateway does not know it. It holds for this HTTP
+  gateway only: `server.mts` (MCP over stdin) gets no headers and asks the public address first.
 - without the header: the pool first, and the public address when the pool fails.
 
 Each request that leaves for the public address writes one line to the log (`public_request`: time, path and reason,

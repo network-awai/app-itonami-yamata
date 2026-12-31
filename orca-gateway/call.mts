@@ -8,7 +8,12 @@
  */
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import net from "node:net";
 import { GATEWAY_ENV, GATEWAY_REQUEST_HEADERS, GATEWAY_RESPONSE_HEADERS, readEnv, readResponseHeader } from "./names.mts";
+
+// Overseas / high-RTT networks where IPv6 fails with EHOSTUNREACH can exceed Node's
+// 250ms Happy Eyeballs default before IPv4 TLS connects to Cloudflare.
+net.setDefaultAutoSelectFamilyAttemptTimeout(5_000);
 
 const LOCAL_GATEWAY_URL = (readEnv(process.env, GATEWAY_ENV.mcpHttpBase) || "http://127.0.0.1:18236").replace(/\/+$/, "");
 const PUBLIC_BASE_URL = (readEnv(process.env, GATEWAY_ENV.qwen4BaseUrl) || "https://api.murakumo.cloud/v1").replace(/\/+$/, "");
@@ -128,7 +133,7 @@ async function main() {
     }
     if (!flags["closed-only"]) {
       try {
-        const res = await fetch(PUBLIC_READY_URL, { signal: AbortSignal.timeout(8_000) });
+        const res = await fetch(PUBLIC_READY_URL, { signal: AbortSignal.timeout(15_000) });
         out.public_murakumo_cloud = {
           url: PUBLIC_READY_URL,
           status: res.status,
