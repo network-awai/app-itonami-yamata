@@ -554,6 +554,7 @@ export class KekkaiGateTracker {
   private readonly now: () => number;
   private cachedMtimeKey: string | null = null;
   private cachedResult: KekkaiGateLoadResult | null = null;
+  private newest: KekkaiGateSnapshot | null = null;
 
   constructor(config: KekkaiGateConfig | undefined, now: () => number) {
     this.config = config;
@@ -629,18 +630,24 @@ export class KekkaiGateTracker {
   private newestOf(raw: string, read: KekkaiGateSnapshot, path: string): KekkaiGateSnapshot {
     if (!this.config?.keepNewest || !read.signed) return read;
     const file = `${path}.newest`;
-    let kept: KekkaiGateSnapshot | null = null;
+    const version = read.version ?? 0;
+    let onDisk: KekkaiGateSnapshot | null = null;
     try {
-      kept = parseKekkaiGateContent(readFileSync(file, "utf8"), this.config);
+      onDisk = parseKekkaiGateContent(readFileSync(file, "utf8"), this.config);
     } catch {
       // none yet, or signed with an earlier key
     }
-    const version = read.version ?? 0;
-    if (kept && (kept.version ?? 0) > version) {
-      console.error(JSON.stringify({ event: "older_list_ignored", version, kept: kept.version }));
-      return kept;
+    // Also in memory: when the copy cannot be written, an older list still does not count while this router runs.
+    let newest = read;
+    for (const kept of [onDisk, this.newest]) {
+      if (kept && (kept.version ?? 0) > (newest.version ?? 0)) newest = kept;
     }
-    if (kept?.version !== version) {
+    this.newest = newest;
+    if (newest !== read) {
+      console.error(JSON.stringify({ event: "older_list_ignored", version, kept: newest.version }));
+      return newest;
+    }
+    if (onDisk?.version !== version) {
       try {
         writeFileSync(`${file}.new`, raw, { mode: 0o600 });
         renameSync(`${file}.new`, file);

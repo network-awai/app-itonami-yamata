@@ -95,16 +95,22 @@ async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Prom
   const count = (l: NewList): number => namesIn(l.text).length;
   const kept = existsSync(at(join(KEPT, LIST))) && existsSync(at(join(KEPT, "spki"))) ? { spki: read(join(KEPT, "spki")), list: read(join(KEPT, LIST)) } : null;
   const settings = read(w.settings), before = read(LIST), spki = spkiIn(settings);
+  /** A router with `keepNewest` holds the newest list beside the file and stays with it when an older one is put back. */
+  const newest = (): string | null => { try { return (JSON.parse(settings) as { kekkaiGate: { keepNewest?: boolean } }).kekkaiGate.keepNewest === true ? read(`${LIST}.newest`) : null; } catch { return null; } };
+  const inUse = (): string => {
+    const kept = newest(); if (kept === null) return before; const of = (text: string): { by: string; version: number } => { const o = JSON.parse(text) as { signedBy: string; payload: string }; return { by: o.signedBy, version: (JSON.parse(o.payload) as { version: number }).version }; };
+    try { const k = of(kept); return k.by === spki && k.version > of(before).version ? kept : before; } catch { return before; }
+  };
 
   switch (step) {
-    case "look": { const h = await health(); return { spki, list: before, ...h, kept } satisfies RouterLook; }
+    case "look": { const h = await health(); return { spki, list: inUse(), ...h, kept } satisfies RouterLook; }
     case "trial": trial(list!, count(list!)); return { reads: true };
     case "renew": {
       if (spki !== list!.spki) throw new Error("the router knows another key");
       trial(list!, count(list!)); put(LIST, list!.text);
       // The router reads the file again for every question and for every look, so a refusal shows at once.
       const missing = await until([], list!.text, 15_000); if (!missing.length) return { admitted: (await health()).admitted };
-      put(LIST, before); const still = await until([], before, 15_000); throw new Error(`not taken${still.length ? "; NOT-BACK" : ""}`);
+      put(LIST, before); const still = await until([], before, 15_000); throw new Error(`not taken${still.length || newest() === list!.text ? "; NOT-BACK" : ""}`);
     }
     case "change": {
       // When the list in use has ended or cannot be read, no machine is ready, and just then this has to work.
@@ -116,7 +122,7 @@ async function act(step: RouterStep, w: RouterPlace, list: NewList | null): Prom
       let missing: string[]; try { missing = await swap(was.ready, withSpki(settings, list!.spki), list!.text); } catch { missing = ["the restart"]; }
       if (!missing.length) return { ready: was.ready.length };
       const still = await swap(was.ready, settings, before).catch(() => ["the restart"]); if (dead) throw new Error(`still stopped: ${missing.join(", ")}`);
-      throw new Error(`not back: ${missing.join(", ")}${still.length ? `; NOT-BACK ${still.join(", ")}` : ""}`);
+      throw new Error(`not back: ${missing.join(", ")}${still.length ? `; NOT-BACK ${still.join(", ")}` : newest() === list!.text ? "; NOT-BACK the new list" : ""}`);
     }
     case "back": {
       if (!kept) throw new Error("nothing is kept");
