@@ -193,8 +193,8 @@ test("the deploy of the router does not put an older public half back", () => {
 
 test("a step whose answer is lost is followed to its end, and one that has not begun is called off", async () => {
   const r = await router(), k = store(), cut = join(r.dir, "cut");
-  // Hands a change to a process of its own and ends without a word, as a connection that breaks does.
-  writeFileSync(cut, `#!/bin/sh\nf=$(mktemp); cat > $f\nif grep -q '^try.*onRouter("change"' $f; then (setsid sh -c "$1" < $f > /dev/null 2>&1 &); exit 255; fi\nsh -c "$1" < $f\n`); chmodSync(cut, 0o755);
+  // Hands a change to a process of its own, waits until it has begun, and ends without a word, as a connection that breaks does.
+  writeFileSync(cut, `#!/bin/sh\nf=$(mktemp); cat > $f\nif grep -q '^try.*onRouter("change"' $f; then (setsid sh -c "$1" < $f > /dev/null 2>&1 &); n=0; until ls '${r.at("")}'/signed-list-run-*.json > /dev/null 2>&1 || test $n -gt 150; do n=$((n+1)); sleep 0.1; done; exit 255; fi\nsh -c "$1" < $f\n`); chmodSync(cut, 0o755);
   const o = await world(r, { way: [cut] });
   try {
     const m = await o.call("make", k.run); assert.equal(m.code, 0, m.text); assert.match(m.text, /つながりが切れました/); assert.equal((await r.look()).spki, storedSigner(k.run).spki); assert.equal(r.restarts(), 2);
