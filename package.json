@@ -9,12 +9,13 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test router.test.mts door.test.mts names.test.mts supervisor.test.mts deployed.test.mts telemetry-sync.test.mts orca-gateway/gateway.test.mts orca-gateway/fleet-expect.test.mts orca-gateway/ssh-route.test.mts signed-list/signed-list.test.mts",
+    "test": "node --test router.test.mts door.test.mts names.test.mts supervisor.test.mts deployed.test.mts telemetry-sync.test.mts orca-gateway/gateway.test.mts orca-gateway/fleet-expect.test.mts orca-gateway/ssh-route.test.mts signed-list/signed-list.test.mts second-router/keys.test.mts",
     "test:router": "node --test router.test.mts door.test.mts names.test.mts supervisor.test.mts deployed.test.mts telemetry-sync.test.mts",
     "test:orca-gateway": "node --test orca-gateway/gateway.test.mts orca-gateway/fleet-expect.test.mts orca-gateway/ssh-route.test.mts",
     "deployed:verify": "node deployed.mts verify",
     "gateway:verify": "node orca-gateway/install.mts verify",
     "signed-list:look": "node signed-list/owner.mts look",
+    "second-router:look": "node second-router/keys.mts look",
     "legacy-names": "node deployed.mts legacy && node orca-gateway/install.mts legacy"
   },
   "packageManager": "pnpm@10.17.1"
