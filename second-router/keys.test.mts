@@ -1,6 +1,6 @@
 /** The owner's line for the keys of the second router, against made-up machines (one folder each) and a made-up Cloudflare. */
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,17 +10,27 @@ import { fileURLToPath } from "node:url";
 import { parseTunnels } from "../dan-fleet-supervisor.mts";
 import { neededBefore } from "../deployed.mts";
 import { parseDoor } from "../door.mts";
-import { main, NAMES, REAL, type World } from "./keys.mts";
+import { CLOSED_ON_GAD, main, NAMES, REAL, tokenIn, WRANGLER_ENV, type World } from "./keys.mts";
+import { onMachine } from "./on-machine.mts";
 
 const OTHERS = 'from="192.0.2.204",restrict ssh-ed25519 AAAAother murakumo-fleet-831-dan\n# a note\nssh-rsa AAAAowner somebody', DIR = "~/Library/Router Folder";
+/** Lets a key in when its public half stands in the other machine's file, and speaks as OpenSSH does (lines read from a real `ssh -v`). */
+const SSH = `const fs = require("node:fs"), net = require("node:net"), a = process.argv.slice(2), at = (f) => (a.includes(f) ? a[a.indexOf(f) + 1] : null), host = a.at(-1).split("@at-")[1], set = SET, say = (s) => process.stderr.write(s + "\\n");
+const lines = fs.readFileSync(DIR + "/" + host + "/.ssh/authorized_keys", "latin1"), key = fs.readFileSync(at("-i") + ".pub", "utf8").split(" ")[1];
+if (!lines.includes(key) || host === set.refuses) { say("Permission denied (publickey)."); process.exit(255); }
+if (at("-W")) { console.log("HTTP/1.1 503 busy"); process.exit(0); }
+const stay = setTimeout(() => {}, 30000);
+if (at("-R")) { if (set.noPort) { say("Error: remote port forwarding failed for listen port 18332"); process.exit(255); } say("debug1: Entering interactive session."); say("debug1: remote forward success for: listen " + at("-R").replace(":127.0.0.1:1", "") + ", connect 127.0.0.1:1"); }
+if (at("-L")) { const [ip, port, file] = at("-L").split(":"); net.createServer((c) => { if (file === set.wide) c.write("hello"); else { say("channel 1: open failed: connect failed: open failed"); c.destroy(); } }).listen(+port, ip, () => say("debug1: Entering interactive session.")); }
+`;
 type Fault = { path: RegExp; method: string; after?: boolean };
-async function lab(o: { fault?: Fault; refuses?: string; half?: boolean; bound?: boolean } = {}) {
+async function lab(o: { fault?: Fault; refuses?: string; wide?: string; noPort?: boolean; half?: boolean; bound?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "second-keys-")), calls: string[] = [], machines = [...REAL.others, "levi", "gad"], put = (n: string, text: string): string => { const f = join(dir, n); writeFileSync(f, `#!/bin/sh\n${text}\n`); chmodSync(f, 0o755); return f; };
   for (const m of machines) { mkdirSync(join(dir, m, ".ssh"), { recursive: true }); writeFileSync(join(dir, m, ".ssh/authorized_keys"), OTHERS, { mode: 0o600 }); writeFileSync(join(dir, m, "host.pub"), `ssh-ed25519 AAAAhost${m} root@${m}\n`); }
   const inside = (m: string, n: string): string => join(dir, m, "Library/Router Folder", n); mkdirSync(inside("dan", ""), { recursive: true });
   writeFileSync(inside("dan", "door.json"), JSON.stringify({ name: "gad", port: 18232, sha256: "a".repeat(64), offer: { user: "gad", host: "at-gad", port: 18331 } })); writeFileSync(inside("dan", "kekkai-netmap.signed.v2.json"), "the signed list");
   // Lets a key in when its public half stands in the other machine's file, as sshd does.
-  const ssh = put("ssh", `for a in "$@"; do case "$p" in -i) k=$a;; -W) w=1;; esac; p=$a; done; h=\${a#*@at-}; cut -d' ' -f2 "$k.pub" | grep -qFf - '${dir}'/$h/.ssh/authorized_keys || exit 255\ntest "$h" = "${o.refuses ?? ""}" && exit 255\nif test -n "$w"; then echo "HTTP/1.1 503 busy"; else exec sleep 20; fi`);
+  const ssh = join(dir, "ssh"); writeFileSync(ssh, `#!${process.execPath}\n${SSH}`.replace("DIR", JSON.stringify(dir)).replace("SET", JSON.stringify({ refuses: o.refuses, wide: o.wide, noPort: o.noPort }))); chmodSync(ssh, 0o755);
   const keygen = put("keygen", `while test $# -gt 1; do test "$1" = -C && c=$2; test "$1" = -f && f=$2; shift; done; echo "made-up private half" > "$f"; echo "ssh-ed25519 AAAAnewkey $c" > "$f.pub"; chmod 600 "$f"`.replace("while test $# -gt 1", 'while test $# -gt 0'));
   const launchctl = put("launchctl", `test -f '${dir}/levi-runs'`);
   const cloud = { tunnels: [] as { id: string; name: string }[], services: [] as { service_id: string; name: string; body: any }[], secrets: new Map<string, string>([["OTHER", "x"]]) };
@@ -41,11 +51,11 @@ async function lab(o: { fault?: Fault; refuses?: string; half?: boolean; bound?:
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   if (o.half) writeFileSync(join(dir, "judah/.ssh/authorized_keys"), `${OTHERS}\nssh-ed25519 AAAAold ${REAL.mark}\n`);
-  const w: World = { ...REAL, dir: DIR, ways: () => [["/nonexistent"], ["/bin/sh", "-c"]], node: () => process.execPath, address: (m) => `at-${m}`, place: (m) => ({ home: join(dir, m), hostKey: join(dir, m, "host.pub"), launchctl, ssh, keygen, holdMs: 1_500 }), cloudflare: { ...REAL.cloudflare, api: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: () => "made-up-token" } };
+  const w = { ...REAL, dir: DIR, ways: () => [["/nonexistent"], ["/bin/sh", "-c"]], node: () => process.execPath, address: (m) => `at-${m}`, place: (m) => ({ home: join(dir, m), hostKey: join(dir, m, "host.pub"), launchctl, ssh, keygen, ...(o.wide ? { waitMs: 5_000 } : {}) }), cloudflare: { ...REAL.cloudflare, api: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: (): string => "made-up-token" } } satisfies World;
   const said: string[] = [], log = console.log, call = async (command: string, onSay?: (s: string) => void): Promise<{ code: number; text: string }> => { said.length = 0; console.log = (s: string) => { said.push(s); onSay?.(s); }; try { const code = await main(command, w); return { code, text: said.join("\n") }; } finally { console.log = log; } };
   const keys = (m: string): string => readFileSync(join(dir, m, ".ssh/authorized_keys"), "utf8");
   const untouched = (): void => { for (const m of machines) assert.equal(keys(m).trimEnd(), OTHERS, m); assert.ok(!existsSync(inside("levi", ""))); assert.deepEqual([cloud.tunnels, cloud.services, [...cloud.secrets.keys()]], [[], [], ["OTHER"]]); };
-  return { call, calls, cloud, keys, inside, untouched, runs: () => writeFileSync(join(dir, "levi-runs"), ""), done: () => { server.close(); server.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); } };
+  return { world: w as { node: World["node"]; cloudflare: { token: () => string } }, call, calls, cloud, keys, inside, untouched, runs: () => writeFileSync(join(dir, "levi-runs"), ""), done: () => { server.close(); server.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("look changes nothing, make makes every part once, back takes every part away", async () => {
@@ -68,8 +78,34 @@ test("look changes nothing, make makes every part once, back takes every part aw
 });
 
 test("whatever step fails, everything is as before", async () => {
-  const faults: readonly [Parameters<typeof lab>[0], RegExp][] = [[{ refuses: "zebulun" }, /refused: zebulun/], [{ refuses: "gad" }, /refused: gad/], [{ fault: { method: "POST", path: /cfd_tunnel/ } }, /cloudflare: POST cfd_tunnel 500/], [{ fault: { method: "POST", path: /cfd_tunnel/, after: true } }, /POST cfd_tunnel/], [{ fault: { method: "GET", path: /\/token$/ } }, /GET cfd_tunnel/], [{ fault: { method: "POST", path: /connectivity/, after: true } }, /POST connectivity/], [{ fault: { method: "PUT", path: /secrets/, after: true } }, /PUT workers/]];
+  const faults: readonly [Parameters<typeof lab>[0], RegExp][] = [[{ refuses: "zebulun" }, /refused: zebulun/], [{ refuses: "gad" }, /refused: gad/], [{ noPort: true }, /refused: gad/], [{ fault: { method: "POST", path: /cfd_tunnel/ } }, /cloudflare: POST cfd_tunnel 500/], [{ fault: { method: "POST", path: /cfd_tunnel/, after: true } }, /POST cfd_tunnel/], [{ fault: { method: "GET", path: /\/token$/ } }, /GET cfd_tunnel/], [{ fault: { method: "POST", path: /connectivity/, after: true } }, /POST connectivity/], [{ fault: { method: "PUT", path: /secrets/, after: true } }, /PUT workers/]];
   for (const [o, why] of faults) { const l = await lab(o); try { const m = await l.call("make"); assert.equal(m.code, 1, m.text); assert.match(m.text, why); assert.match(m.text, /すべて前のままです/); l.untouched(); } finally { l.done(); } }
+});
+
+test("a key that reaches a socket file on gad is taken back at once, whichever of them it is", async () => {
+  assert.deepEqual(CLOSED_ON_GAD, ["/run/docker.sock", "/run/dbus/system_bus_socket"]);
+  for (const wide of CLOSED_ON_GAD) { const l = await lab({ wide }); try { const m = await l.call("make"); assert.equal(m.code, 1, m.text); assert.match(m.text, /Docker にも届いてしまう/); assert.match(m.text, /（socket files: gad）/); assert.match(m.text, /すべて前のままです/); assert.ok(l.calls.every((c) => c.startsWith("GET ") || c.startsWith("DELETE "))); l.untouched(); } finally { l.done(); } }
+});
+
+test("a lost levi or an ended sign-in does not keep the key alive on the other machines", async () => {
+  const l = await lab();
+  try {
+    assert.equal((await l.call("make")).code, 0); const node = l.world.node; l.world.node = (m) => (m === "levi" ? "/nonexistent" : node(m)); const token = l.world.cloudflare.token; l.world.cloudflare.token = () => { throw new Error("x"); };
+    const b = await l.call("back"); assert.equal(b.code, 2, b.text); assert.match(b.text, /ほかは取り消しました/); assert.match(b.text, /Cloudflare: cloudflare sign-in/); assert.match(b.text, /levi: /); assert.match(b.text, /理由: この Mac の Cloudflare のログインが切れています/);
+    for (const m of [...REAL.others, "gad"]) assert.equal(l.keys(m).trimEnd(), OTHERS, m); l.world.node = node; l.world.cloudflare.token = token; assert.equal((await l.call("back")).code, 0); l.untouched();
+  } finally { l.done(); }
+});
+
+test("the lines of others keep every byte, and a link is left alone", async () => {
+  const home = mkdtempSync(join(tmpdir(), "second-line-")), file = join(home, ".ssh/authorized_keys"), before = Buffer.from([...Buffer.from("ssh-rsa AAAA J"), 0xf6, 0x72, 0x67, 0x0a]); mkdirSync(join(home, ".ssh"));
+  try {
+    writeFileSync(file, before); await onMachine({ step: "admit", mark: "ours", line: "ssh-ed25519 BBBB ours" }, { home }); assert.ok(readFileSync(file).subarray(0, before.length).equals(before)); await onMachine({ step: "forget", mark: "ours" }, { home }); assert.ok(readFileSync(file).equals(before));
+    writeFileSync(join(home, "real"), before); rmSync(file); symlinkSync(join(home, "real"), file); await assert.rejects(onMachine({ step: "admit", mark: "ours", line: "ssh-ed25519 BBBB ours" }, { home }), /is a link/); assert.ok(readFileSync(join(home, "real")).equals(before));
+  } finally { rmSync(home, { recursive: true }); }
+});
+
+test("the sign-in of wrangler is read from its json, and wrangler writes no log of it", () => {
+  assert.equal(tokenIn('{\n  "type": "oauth",\n  "token": "abc"\n}\n'), "abc"); for (const bad of ["", "abc", "{}", '{"token":""}']) assert.throws(() => tokenIn(bad)); assert.equal(WRANGLER_ENV.WRANGLER_WRITE_LOGS, "false");
 });
 
 test("what could not be taken back is named, and back finishes it", async () => {

@@ -3,13 +3,14 @@
  * stdin, so it imports nothing of this repository and no secret stands in an argument list.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export interface Place { readonly home?: string; readonly hostKey?: string; readonly launchctl?: string; readonly ssh?: string; readonly keygen?: string; readonly holdMs?: number }
-/** `open`: a port on the other machine that this key may reach. `offer`: a port there that this key may open. */
-export interface Target { readonly node: string; readonly user: string; readonly host: string; readonly open?: number; readonly offer?: number }
+export interface Place { readonly home?: string; readonly hostKey?: string; readonly launchctl?: string; readonly ssh?: string; readonly keygen?: string; readonly waitMs?: number }
+/** `open`: a port on the other machine that this key may reach. `offer`: a port there that this key may open. `closed`: socket files there that it must not reach. */
+export interface Target { readonly node: string; readonly user: string; readonly host: string; readonly open?: number; readonly offer?: number; readonly closed?: readonly string[] }
 export type Ask =
   | { readonly step: "facts"; readonly mark: string; readonly dir?: string; readonly label?: string }
   | { readonly step: "share"; readonly dir: string }
@@ -29,9 +30,11 @@ export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
   const mine = (line: string, mark: string): boolean => line.trimEnd().endsWith(` ${mark}`);
   /** The other lines stay to the letter. Somebody who changes the file in the same moment wins, and we say so. */
   const rewrite = (change: (text: string) => string): boolean => {
-    const before = readFileSync(keys, "utf8"), after = change(before); if (after === before) return false;
-    const next = `${keys}.awai-5082`; writeFileSync(next, after, { mode: 0o600 }); chmodSync(next, 0o600);
-    if (readFileSync(keys, "utf8") !== before) { rmSync(next); throw new Error("authorized_keys changed at the same moment"); }
+    if (lstatSync(keys).isSymbolicLink()) throw new Error("authorized_keys is a link");
+    // latin1 keeps every byte, also of a comment that is not valid UTF-8.
+    const before = readFileSync(keys, "latin1"), after = change(before); if (after === before) return false;
+    const next = `${keys}.awai-5082`; writeFileSync(next, after, { mode: 0o600, encoding: "latin1" }); chmodSync(next, 0o600);
+    if (readFileSync(keys, "latin1") !== before) { rmSync(next); throw new Error("authorized_keys changed at the same moment"); }
     renameSync(next, keys); return true;
   };
   switch (ask.step) {
@@ -54,16 +57,28 @@ export async function onMachine(ask: Ask, place: Place = {}): Promise<unknown> {
     case "forget": return { removed: rewrite((text) => text.split("\n").filter((l) => !mine(l, ask.mark)).join("\n")) };
     case "try": {
       const dir = at(ask.dir), base = ["-F", "/dev/null", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile="${join(dir, "known_hosts")}"`, "-o", "IdentitiesOnly=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10", "-i", join(dir, "ssh-key")];
-      const one = (t: Target): Promise<boolean> => new Promise((done) => {
-        const c = spawn(place.ssh ?? "/usr/bin/ssh", [...base, ...(t.open ? ["-W", `127.0.0.1:${t.open}`] : ["-N", "-R", `127.0.0.1:${t.offer}:127.0.0.1:1`]), `${t.user}@${t.host}`], { stdio: ["pipe", "pipe", "ignore"] });
-        let out = "", over = false; const end = (ok: boolean): void => { if (over) return; over = true; clearTimeout(late); c.kill(); done(ok); };
-        // An offered port says nothing when it is open: a connection that is still there after a while has been let in.
-        const late = setTimeout(() => end(t.open === undefined), t.open ? 20_000 : place.holdMs ?? 13_000);
-        c.on("error", () => end(false)); c.on("exit", () => setTimeout(() => end(out.startsWith("HTTP/1.")), 50)); c.stdin.on("error", () => { /* "exit" says it */ });
-        c.stdout.on("data", (d) => { out += d; if (out.length >= 7) end(out.startsWith("HTTP/1.")); });
-        if (t.open) c.stdin.write("GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+      /** One connection of its own. `seen` gets what ssh says and what the other side answers, and ends it with true or false. No answer in time is a no. */
+      const ask1 = (t: Target, more: readonly string[], seen: (log: string, out: string) => boolean | null, write = ""): Promise<boolean> => new Promise((done) => {
+        const c = spawn(place.ssh ?? "/usr/bin/ssh", [...base, "-v", ...more, `${t.user}@${t.host}`], { stdio: ["pipe", "pipe", "pipe"] });
+        let log = "", out = "", over = false; const end = (ok: boolean): void => { if (over) return; over = true; clearTimeout(late); c.kill(); done(ok); }, look = (): void => { const s = seen(log, out); if (s !== null) end(s); };
+        const late = setTimeout(() => end(false), place.waitMs ?? 20_000);
+        c.on("error", () => end(false)); c.on("exit", () => setTimeout(() => end(false), 50)); c.stdin.on("error", () => { /* "exit" says it */ });
+        c.stdout.on("data", (d) => { out += d; look(); }); c.stderr.on("data", (d) => { log += d; look(); }); if (write) c.stdin.write(write);
       });
-      const ok = await Promise.all(ask.targets.map(one)); return { refused: ask.targets.filter((_, i) => !ok[i]).map((t) => t.node) };
+      const reaches = (t: Target): Promise<boolean> => t.open
+        ? ask1(t, ["-W", `127.0.0.1:${t.open}`], (_, out) => (out.length < 7 ? null : out.startsWith("HTTP/1.")), "GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        : ask1(t, ["-N", "-R", `127.0.0.1:${t.offer}:127.0.0.1:1`], (log) => (log.includes(`remote forward success for: listen 127.0.0.1:${t.offer}`) ? true : null));
+      // permitopen and permitlisten say nothing about socket files (OpenSSH, channels.c). Only a refusal in words counts as closed.
+      const shut = async (t: Target, file: string): Promise<boolean> => {
+        const port = await new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); });
+        let asked = false;
+        return ask1(t, ["-N", "-L", `127.0.0.1:${port}:${file}`], (log) => {
+          if (!asked && log.includes("Entering interactive session")) { asked = true; connect(port, "127.0.0.1").on("error", () => { /* the log says it */ }).resume(); }
+          return asked && /channel \d+: open failed: /.test(log) ? true : null;
+        });
+      };
+      const ok = await Promise.all(ask.targets.map(reaches)), wide = await Promise.all(ask.targets.map(async (t, i) => ok[i] && !(await Promise.all((t.closed ?? []).map((f) => shut(t, f)))).every(Boolean)));
+      return { refused: ask.targets.filter((_, i) => !ok[i]).map((t) => t.node), wide: ask.targets.filter((_, i) => wide[i]).map((t) => t.node) };
     }
     case "remove": {
       const dir = at(ask.dir); if (isLoaded(ask.label)) throw new Error("the router still runs there"); if (!existsSync(dir)) return { removed: 0 };

@@ -7,8 +7,14 @@
  *
  * What it makes:
  *   - on levi: a key of its own for the other seven Macs and gad, and a password for its router
- *   - on those eight machines: one line that lets levi's key reach the model's port, or open one port on gad, and nothing else
+ *   - on those eight machines: one line that lets levi's key reach the model's port, or open one port on gad; no other port,
+ *     no shell, and only from levi's address
  *   - at Cloudflare: a tunnel for levi, a private connection to its router, and the same password as a secret of the API
+ *
+ * What such a line cannot close: OpenSSH limits only ports with it, not socket files. On gad that would be Docker, which is as
+ * good as root, so sshd there has to refuse socket files (AllowStreamLocalForwarding no, a step for root). This program tries
+ * it with the new key and takes everything back when it is let in. On the seven Macs the key can reach the socket files of
+ * the user `node`, as the key of the first router can today. There that user is no administrator without a password.
  *
  * The key is made on levi and stays there. The two passwords pass through this program's memory and go on over stdin or
  * HTTPS. Neither they nor an address is printed. Without a new version of the API nobody asks the second router.
@@ -36,6 +42,11 @@ export interface World {
   readonly cloudflare: { readonly api: string; readonly account: string; readonly token: () => string; readonly name: string; readonly worker: string; readonly secret: string };
 }
 const MAC = "/opt/homebrew/bin/node";
+/** wrangler writes what it prints into a file of its own, also the token, unless it is told not to. */
+export const WRANGLER_ENV = { ...process.env, WRANGLER_WRITE_LOGS: "false" };
+export const tokenIn = (json: string): string => { const { token } = JSON.parse(json) as { token?: unknown }; if (typeof token !== "string" || !token) throw new Error("no token"); return token; };
+/** Must stay closed on gad. The second one is always there and open to every user, so a refusal is not only a missing file. */
+export const CLOSED_ON_GAD = ["/run/docker.sock", "/run/dbus/system_bus_socket"];
 export const REAL: World = {
   first: "dan", second: "levi", others: ["dan", "joseph", "benjamin", "issachar", "zebulun", "judah", "jacob"],
   ways: (m) => (m === "gad" ? [GAD] : [[...SSH, `${m}-lan`], [...SSH.map((o) => (o === "ConnectTimeout=8" ? "ConnectTimeout=20" : o)), "-J", "gad@gad", `${m}-lan`]]),
@@ -45,7 +56,7 @@ export const REAL: World = {
   dir: "~/Library/Application Support/MurakumoInference/router", mark: "murakumo-fleet-831-levi", gadPort: 18332,
   cloudflare: {
     api: "https://api.cloudflare.com/client/v4", account: "com-junkawasaki", name: "murakumo-mini-fleet-831-levi", worker: "local-murakumo", secret: "MURAKUMO_MINI_FLEET_2_ORIGIN_TOKEN",
-    token: () => execFileSync("/opt/homebrew/bin/wrangler", ["auth", "token"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).trim().split("\n").at(-1)!.trim(),
+    token: () => tokenIn(execFileSync("/opt/homebrew/bin/wrangler", ["auth", "token", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, env: WRANGLER_ENV })),
   },
 };
 /** Only what this program puts there. The router's own files are the business of deployed.mts. */
@@ -53,6 +64,7 @@ export const NAMES = ["ssh-key", "ssh-key.pub", "origin-token", "known_hosts", f
 const here = dirname(fileURLToPath(import.meta.url)), say = (s: string): void => { console.log(s); }, words = (e: unknown): string => (e instanceof Error ? e.message.split("\n")[0]! : "failed");
 const REASONS: readonly [RegExp, string][] = [
   [/^half there/, "前に途中で止まったものが残っています。同じ行の最後に back を付けて片付けてから、もう一度実行してください。"], [/^in use/, "2 つ目のルーターがもう使われています。先に担当が止める必要があります。"], [/router (still )?runs there/, "levi でルーターが動いています。先に担当が止める必要があります。"],
+  [/^socket files: /, "levi の鍵で gad の Docker にも届いてしまうことが分かりました。先に、gad の設定を 1 つ変える必要があります（担当が用意した、gad の管理者の 1 行です）。"],
   [/^refused: /, "levi の新しい鍵で入れない機械がありました。"], [/^cloudflare sign-in/, "この Mac の Cloudflare のログインが切れています。wrangler login を実行してから、もう一度お試しください。"], [/^cloudflare/, "Cloudflare が受け付けませんでした。"], [/no way to|no answer/, "相手の機械につながりませんでした。"],
 ];
 
@@ -102,8 +114,9 @@ export async function main(command: string, w: World): Promise<number> {
   try {
     say("準備を確かめています。1 分ほどかかります…");
     if (command === "back") {
-      const [levi, c] = await Promise.all([factsOf(w.second), online()]); if (levi.loaded) throw new Error("the router still runs there"); if (c.bound) throw new Error("in use: the API is bound to it");
-      const bad = await takeBack(); if (bad.length) { say(`\n取り消しきれなかった所があります。もう一度、同じ行を実行してください。\n（${bad.join(" / ")}）`); return 2; }
+      // A levi that is lost, or a sign-in that has ended, does not keep the key alive elsewhere: the rest goes, and what is open is named.
+      const [levi, c] = await Promise.allSettled([factsOf(w.second), online()]); if (levi.status === "fulfilled" && levi.value.loaded) throw new Error("the router still runs there"); if (c.status === "fulfilled" && c.value.bound) throw new Error("in use: the API is bound to it");
+      const bad = await takeBack(); if (bad.length) { say(`\n取り消しきれなかった所があります。ほかは取り消しました。もう一度、同じ行を実行してください。\n（${bad.join(" / ")}）`); for (const why of new Set(bad.map((b) => REASONS.find(([p]) => p.test(b.slice(b.indexOf(": ") + 2)))?.[1]))) if (why) say(`理由: ${why}`); return 2; }
       say("\n取り消しました。levi の鍵はもう使えません。\n今のルーター（dan）はそのままです。"); return 0;
     }
     const [levi, c, share, ...others] = await Promise.all([factsOf(w.second), online(), on(w.first, { step: "share", dir: w.dir }) as Promise<{ door: unknown; list: string }>, ...all.map(factsOf)]);
@@ -123,8 +136,8 @@ export async function main(command: string, w: World): Promise<number> {
     go(); say("2/4 ほかの 7 台と gad に、この鍵を登録しています…");
     const line = (open: number, listen: number): string => `from="${address[w.second]}",restrict,port-forwarding,permitopen="127.0.0.1:${open}",permitlisten="127.0.0.1:${listen}",command="/usr/bin/false" ${publicKey}`;
     const added = await Promise.allSettled(all.map((m) => on(m, { step: "admit", mark: w.mark, line: m === "gad" ? line(1, w.gadPort) : line(table.find((t) => t.node === m)!.remotePort, 1) }))), not = added.find((a) => a.status === "rejected"); if (not) throw not.reason;
-    const targets: Target[] = [...table.map((t) => ({ node: t.node, user: t.user, host: t.host, open: t.remotePort })), { node: "gad", user: door.offer.user, host: gadAt, offer: w.gadPort }];
-    const { refused } = await on(w.second, { step: "try", dir: w.dir, targets }) as { refused: string[] }; if (refused.length) throw new Error(`refused: ${refused.join(", ")}`);
+    const targets: Target[] = [...table.map((t) => ({ node: t.node, user: t.user, host: t.host, open: t.remotePort })), { node: "gad", user: door.offer.user, host: gadAt, offer: w.gadPort, closed: CLOSED_ON_GAD }];
+    const { refused, wide } = await on(w.second, { step: "try", dir: w.dir, targets }) as { refused: string[]; wide: string[] }; if (refused.length) throw new Error(`refused: ${refused.join(", ")}`); if (wide.length) throw new Error(`socket files: ${wide.join(", ")}`);
     go(); say("3/4 Cloudflare にトンネルと接続を作っています…");
     const tunnel = await api("POST", `${A()}/cfd_tunnel`, { name: cf.name, config_src: "cloudflare" }) as { id: string }, tunnelToken = await api("GET", `${A()}/cfd_tunnel/${tunnel.id}/token`) as string;
     await on(w.second, { step: "put", dir: w.dir, name: "cloudflare-tunnel-token", text: tunnelToken });
