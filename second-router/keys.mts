@@ -67,7 +67,7 @@ const REASONS: readonly [RegExp, string][] = [
 ];
 
 /** The first way that works. All machines are tried at the same time; one after the other took minutes away from home. */
-async function wayTo(ways: readonly Way[]): Promise<Way> {
+export async function wayTo(ways: readonly Way[]): Promise<Way> {
   for (const way of ways) if (await new Promise<boolean>((done) => { execFile(way[0]!, [...way.slice(1), "true"], { timeout: 40_000 }, (e) => done(!e)).stdin?.end(); })) return way;
   throw new Error("no way to the machine");
 }

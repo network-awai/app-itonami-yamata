@@ -44,7 +44,7 @@
         },
         {
           "id": "second-router",
-          "run": "node --test second-router/keys.test.mts"
+          "run": "node --test second-router/keys.test.mts second-router/tunnel.test.mts"
         },
         {
           "id": "signed-list",

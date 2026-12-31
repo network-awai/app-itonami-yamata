@@ -73,7 +73,8 @@ node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes 
   the tunnel, the private connection and the API's secret at Cloudflare. It starts nothing.
 - `permitopen` in the line also keeps the key from the socket files that are there. The program tries this on gad and takes
   everything back when the key is let in.
-- Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
+- `node second-router/tunnel.mts start` starts levi's tunnel after that; `stop` takes it away, `look` changes nothing.
+- Nobody asks this router yet: the public API and the two gateways come separately.
 
 ### The signed list of the machines
 
