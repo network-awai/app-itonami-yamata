@@ -13,7 +13,6 @@
  *
  * permitopen in such a line also keeps the key from every socket file that is there (OpenSSH, channel_connect_to_path; tried on
  * 1 January 2027 in a container). This program tries that on gad with the new key and takes everything back when it is let in.
- * The line does not keep the key from making new socket files as that user; only AllowStreamLocalForwarding no in sshd does.
  *
  * The key is made on levi and stays there. The two passwords pass through this program's memory and go on over stdin or
  * HTTPS. Neither they nor an address is printed. Without a new version of the API nobody asks the second router.

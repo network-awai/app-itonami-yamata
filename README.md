@@ -72,8 +72,7 @@ node deployed.mts uninstall --machine levi-lan <digest>  # stops it and removes 
   `back` takes them back). It makes levi's own key, lets it into the other seven Macs and gad for one port each, and makes
   the tunnel, the private connection and the API's secret at Cloudflare. It starts nothing.
 - `permitopen` in the line also keeps the key from the socket files that are there. The program tries this on gad and takes
-  everything back when the key is let in. The line does not stop the key from making new ones; only sshd's
-  `AllowStreamLocalForwarding no` does.
+  everything back when the key is let in.
 - Nothing outside the machine reaches this router yet: the tunnel, the public API and the two gateways come separately.
 
 ### The signed list of the machines
