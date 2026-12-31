@@ -1395,3 +1395,187 @@ describe("router-service selfNodeId preservation", () => {
     }
   });
 });
+
+describe("the mark of a conversation (prompt_cache_key or x-yamata-prefix-key)", () => {
+  const names = ["a", "b", "c", "d"];
+  const system = "Shared beginning of every conversation.";
+
+  /** Four nodes; `ask` returns the node that answered. A held request keeps its node busy. */
+  async function withFleet(
+    run: (fleet: {
+      ask: (opts?: { mark?: string; header?: string; system?: string | null }) => Promise<string>;
+      hold: (opts?: { mark?: string }) => Promise<{ node: string; end: () => Promise<void> }>;
+      setHealthy: (node: string, healthy: boolean) => Promise<void>;
+      forward: (ms: number) => Promise<void>;
+    }) => Promise<void>,
+  ): Promise<void> {
+    let clock = 1_000_000;
+    let waiting: { arrived: (node: string) => void; until: Promise<void> } | null = null;
+    const backends = await Promise.all(
+      names.map((node) =>
+        startMockBackend({
+          node,
+          healthPath: "/ready",
+          healthBody: () => ({ status: 200, body: { ok: true } }),
+          onInference: async (_path, _body, _req, res) => {
+            const held = waiting;
+            waiting = null;
+            if (held) {
+              held.arrived(node);
+              await held.until;
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end("{}");
+          },
+        }),
+      ),
+    );
+    const router = createFleetRouter({
+      authToken: "conversation-mark-test-token-1234567890",
+      autoProbe: false,
+      now: () => clock,
+      peers: backends.map((backend, i) => ({
+        node: names[i]!,
+        baseUrl: backend.url,
+        hardwareClass: "mac-mini-m4",
+        engine: "splash",
+        transport: "local",
+        models: ["m"],
+        tier: "interactive",
+        maxContext: 65536,
+        maxConcurrent: 1,
+        enabled: true,
+      })),
+    });
+    try {
+      const { url } = await router.start();
+      await router.probeOnce();
+      const ask = async (opts: { mark?: string; header?: string; system?: string | null } = {}): Promise<string> => {
+        clock += 1;
+        const res = await fetch(`${url}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer conversation-mark-test-token-1234567890",
+            "content-type": "application/json",
+            ...(opts.header ? { "x-yamata-prefix-key": opts.header } : {}),
+          },
+          body: JSON.stringify({
+            model: "m",
+            ...(opts.mark ? { prompt_cache_key: opts.mark } : {}),
+            messages: [
+              ...(opts.system === null ? [] : [{ role: "system", content: opts.system ?? system }]),
+              { role: "user", content: "question" },
+            ],
+          }),
+        });
+        await res.text();
+        assert.equal(res.status, 200);
+        return res.headers.get("x-murakumo-node")!;
+      };
+      await run({
+        ask,
+        hold: async (opts) => {
+          let release = (): void => {};
+          const until = new Promise<void>((done) => (release = done));
+          const arrived = new Promise<string>((done) => (waiting = { arrived: done, until }));
+          const answer = ask(opts);
+          return {
+            node: await arrived,
+            end: async () => {
+              release();
+              await answer;
+            },
+          };
+        },
+        setHealthy: async (node, healthy) => {
+          clock += 1;
+          backends[names.indexOf(node)]!.setHealthy(healthy);
+          await router.probeOnce();
+        },
+        forward: async (ms) => {
+          clock += ms;
+          await router.probeOnce();
+        },
+      });
+    } finally {
+      await router.close();
+      await Promise.all(backends.map((b) => b.close()));
+    }
+  }
+
+  it("brings a conversation back to the node that read it, also after others used the same beginning", () =>
+    withFleet(async ({ ask, hold }) => {
+      const first = await hold({ mark: "one" });
+      const two = await ask({ mark: "two" });
+      await first.end();
+      assert.notEqual(two, first.node);
+      for (let turn = 0; turn < 3; turn++) {
+        assert.equal(await ask({ mark: "one" }), first.node);
+        assert.equal(await ask({ header: "two" }), two);
+      }
+    }));
+
+  it("starts a new conversation where its beginning was read, as without a mark", () =>
+    withFleet(async ({ ask }) => {
+      const node = await ask();
+      assert.equal(await ask({ mark: "new" }), node);
+      assert.equal(await ask(), node);
+    }));
+
+  it("passes over a busy node, first to another that read the beginning, and comes back", () =>
+    withFleet(async ({ ask, hold }) => {
+      const other = await hold({ mark: "other" });
+      const own = await ask({ mark: "own" });
+      await other.end();
+      const busy = await hold({ mark: "own" });
+      assert.equal(busy.node, own);
+      assert.equal(await ask({ mark: "own" }), other.node);
+      const both = await hold({ mark: "own" });
+      const third = await ask({ mark: "own" });
+      assert.ok(third !== own && third !== other.node);
+      await busy.end();
+      await both.end();
+    }));
+
+  it("passes over a silent node and does not trust what it had read before", () =>
+    withFleet(async ({ ask, hold, setHealthy }) => {
+      const first = await hold({ mark: "one" });
+      const two = await ask({ mark: "two" });
+      await first.end();
+      await setHealthy(first.node, false);
+      assert.equal(await ask({ mark: "new" }), two);
+      await setHealthy(first.node, true);
+      assert.equal(await ask({ mark: "one" }), two);
+    }));
+
+  it("forgets after the same time as without a mark", () =>
+    withFleet(async ({ ask, forward }) => {
+      const node = await ask({ mark: "one" });
+      await forward(599_000);
+      assert.equal(await ask({ mark: "one" }), node);
+      await forward(600_001);
+      assert.notEqual(await ask({ mark: "one" }), node);
+    }));
+
+  it("never mixes two beginnings, and a mark alone still pins", () =>
+    withFleet(async ({ ask }) => {
+      const node = await ask({ mark: "one" });
+      assert.notEqual(await ask({ mark: "two", system: "Another beginning." }), node);
+      const alone = await ask({ mark: "three", system: null });
+      assert.equal(await ask({ mark: "three", system: null }), alone);
+    }));
+
+  it("chooses as before for requests without a mark", () =>
+    withFleet(async ({ ask, hold }) => {
+      const node = await ask();
+      const busy = await hold();
+      assert.equal(busy.node, node);
+      const next = await ask();
+      assert.notEqual(next, node);
+      await busy.end();
+      assert.equal(await ask(), next); // the latest node, not the first
+      const without = new Set<string>();
+      for (let i = 0; i < names.length; i++) without.add(await ask({ system: null }));
+      assert.equal(without.size, names.length); // no beginning: one node after the other
+    }));
+});

@@ -120,6 +120,19 @@ Both unload the old label and load the new one (they share a port, so they
 cannot run side by side), wait for the port or `/health`, and load the old label
 again on failure.
 
+## The mark of a conversation
+
+Nodes keep what they read, so a question is answered fastest where the conversation
+before it was read. A caller can mark its requests with `prompt_cache_key` (or the
+header `x-yamata-prefix-key`): one random value per conversation, never a title, a
+name or anything about the person. The router only hashes and compares it.
+
+A marked request goes to the first free node of this list: the one that read the
+conversation last, one that read the same beginning (system text and tool names),
+then one after the other. A node that is busy, silent or was not ready since it read
+is passed over, and nothing waits for it. Entries count for ten minutes. Without a
+mark the router uses the last node that read the beginning, as before.
+
 ## Tests and CI
 
 ```
